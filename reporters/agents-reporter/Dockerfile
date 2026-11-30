@@ -48,9 +48,9 @@ RUN set -eu; \
   echo "$H  /tmp/agy.tgz" | sha512sum -c -; \
   tar xzf /tmp/agy.tgz -C /tmp; mv /tmp/antigravity /usr/local/bin/agy; chmod 755 /usr/local/bin/agy; rm -f /tmp/agy.tgz
 # 官方安装脚本把程序装进 $HOME/.local/share/devin，与凭据同目录，会被 /data 卷遮住；按版本化地址自己下载、校验 sha256。
-ARG DEVIN_VERSION=3000.11.92
-ARG DEVIN_SHA256_X86_64=2d829139682e038cf122510f1170eee3d7060bcc7ebf92445cbc5d28c9fbcfa0
-ARG DEVIN_SHA256_AARCH64=881e83b0df06dd57a307004e299407c2c3745f288546e0a339a67fbebe7cb6c0
+ARG DEVIN_VERSION=3000.15.14
+ARG DEVIN_SHA256_X86_64=d219f885ed601d1424ae2ecdf5b37441cf60f15a38a4961d2a6f0b41ec913f28
+ARG DEVIN_SHA256_AARCH64=66a84d89ffff16bb0c4acdd8597102d752b3f4bf4ab53ff249637ac6ec698f87
 RUN set -eu; \
   case "$(uname -m)" in \
     x86_64) T=x86_64-unknown-linux; H=$DEVIN_SHA256_X86_64 ;; \
