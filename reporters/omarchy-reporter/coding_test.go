@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"testing"
 	"time"
@@ -54,6 +55,7 @@ func TestCodingCollectorSplitsT3AndStandaloneAgy(t *testing.T) {
 `)
 
 	c := newCodingCollector(home)
+	c.ledgerPath = filepath.Join(home, "ledger.json")
 	c.piLister = func(context.Context, string) []string { return []string{claimedPi} }
 
 	got := c.collect(context.Background(), now)
@@ -112,5 +114,74 @@ func TestCodingCollectorSplitsT3AndStandaloneAgy(t *testing.T) {
 	mods := parsed["modules"].(map[string]any)
 	if mods["codingUsage"] == nil || mods["codingActivity"] == nil || mods["codingTokenBuckets"] == nil {
 		t.Fatalf("expected coding modules in envelope: %s", withCoding)
+	}
+}
+
+func TestCodingCollectorPreservesHistoryAfterSessionLogDeletion(t *testing.T) {
+	home := t.TempDir()
+	ledgerPath := filepath.Join(home, "ledger.json")
+	monPath := filepath.Join(
+		home, ".t3", "userdata", "providers", "antigravity", "h1",
+		"antigravity-acp", "brain", "conv-mon", ".system_generated", "logs", "transcript.jsonl",
+	)
+	tuePath := filepath.Join(
+		home, ".t3", "userdata", "providers", "antigravity", "h1",
+		"antigravity-acp", "brain", "conv-tue", ".system_generated", "logs", "transcript.jsonl",
+	)
+	writeFile(t, monPath, `{"step_index":0,"created_at":"2026-11-30T04:00:00Z","model":"gemini-4-neon-high","input_tokens":100000,"cache_read_tokens":900000,"output_tokens":0}
+`)
+	writeFile(t, tuePath, `{"step_index":0,"created_at":"2026-12-01T04:00:00Z","model":"gemini-4-neon-high","input_tokens":200000,"cache_read_tokens":1800000,"output_tokens":0}
+`)
+
+	now1 := time.Date(2026, 12, 1, 13, 0, 0, 0, siteLocation)
+	c1 := newCodingCollector(home)
+	c1.ledgerPath = ledgerPath
+	c1.piLister = nil
+	r1 := c1.collect(context.Background(), now1)
+	if r1 == nil || len(r1.Usage.Agents) != 1 || *r1.Usage.Agents[0].SessionCount != 2 || len(r1.Usage.Agents[0].Days) != 2 {
+		t.Fatalf("round 1 mismatch: %+v", r1)
+	}
+
+	// Delete Monday's transcript and restart with a fresh collector instance.
+	if err := os.Remove(monPath); err != nil {
+		t.Fatal(err)
+	}
+	c2 := newCodingCollector(home)
+	c2.ledgerPath = ledgerPath
+	c2.piLister = nil
+	r2 := c2.collect(context.Background(), now1.Add(time.Minute))
+	if r2 == nil || len(r2.Usage.Agents) != 1 {
+		t.Fatalf("round 2 missing t3code: %+v", r2)
+	}
+	t3 := r2.Usage.Agents[0]
+	if *t3.SessionCount != 2 || len(t3.Days) != 2 {
+		t.Fatalf("history dropped after deleting Monday log: sessions=%d days=%+v", *t3.SessionCount, t3.Days)
+	}
+	if t3.Days[0].Date != "2026-11-30" || t3.Days[0].TotalTokens != 1_000_000 ||
+		t3.Days[1].Date != "2026-12-01" || t3.Days[1].TotalTokens != 2_000_000 {
+		t.Fatalf("preserved day totals mismatch: %+v", t3.Days)
+	}
+}
+
+func TestQueryT3PiSessionPathsWithSQLite(t *testing.T) {
+	if _, err := exec.LookPath("sqlite3"); err != nil {
+		t.Skip("sqlite3 not installed")
+	}
+	home := t.TempDir()
+	piFile := filepath.Join(home, ".pi", "agent", "sessions", "proj", "s1.jsonl")
+	writeFile(t, piFile, `{"id":"1"}`)
+	dbPath := filepath.Join(home, ".t3", "userdata", "statev2.sqlite")
+	if err := os.MkdirAll(filepath.Dir(dbPath), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	sql := `CREATE TABLE orchestration_v2_projection_provider_threads (driver TEXT, payload_json TEXT);
+INSERT INTO orchestration_v2_projection_provider_threads VALUES ('pi', '{"nativeThreadRef":{"nativeId":"` + piFile + `"}}');
+INSERT INTO orchestration_v2_projection_provider_threads VALUES ('antigravity', '{"nativeThreadRef":{"nativeId":"/ignored"}}');`
+	if out, err := exec.Command("sqlite3", dbPath, sql).CombinedOutput(); err != nil {
+		t.Fatalf("sqlite3 setup failed: %v: %s", err, out)
+	}
+	paths := queryT3PiSessionPaths(context.Background(), home)
+	if len(paths) != 1 || paths[0] != piFile {
+		t.Fatalf("expected [%s], got %v", piFile, paths)
 	}
 }

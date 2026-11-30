@@ -16,7 +16,7 @@ import {
   parseStoredYear,
 } from "@shared/coding-store";
 import { CODING_USAGE_SOURCE_NAMES } from "@shared/coding-usage-sources";
-import { buildCodingNowAgents, buildCodingUsageView, type StoredCodingUsage } from "@shared/coding-usage-view";
+import { buildCodingNowAgents, buildCodingUsagePayload, type StoredCodingUsage } from "@shared/coding-usage-view";
 
 
 export async function getCodingUsage(now = Date.now()): Promise<CodingUsagePayload> {
@@ -36,7 +36,7 @@ export async function getCodingUsage(now = Date.now()): Promise<CodingUsagePaylo
     if (Object.keys(ledgers).length > 0) hasLedgers = true;
     stored[name] = ledgers;
   });
-  return hasLedgers ? buildCodingUsageView(stored, view.updatedAt, now).view : view;
+  return hasLedgers ? buildCodingUsagePayload(stored, view.updatedAt, now) : view;
 }
 
 export async function getCodingNow(): Promise<CodingNowPayload> {

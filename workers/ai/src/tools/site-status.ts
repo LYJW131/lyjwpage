@@ -1,4 +1,5 @@
 import { CODING_ACTIVE_WINDOW_MS } from "@shared/coding-usage-view";
+import { object } from "@shared/json";
 import { STATUS_VIEWS, type StatusViewKey } from "@shared/status-views";
 import type { NowListeningPayload } from "@shared/types";
 
@@ -162,7 +163,28 @@ export function nowListeningHint(data: unknown, now: number): string | null {
   return `${source}. ${song} has just run out and the next song${next} has not shown up in play history yet, so LYJW is most likely still listening, not idle.`;
 }
 
+function codingForModel(raw: unknown): unknown {
+  const envelope = object(raw);
+  const data = envelope ? object(envelope.data) : null;
+  if (!envelope || !data || !Array.isArray(data.agents)) return raw;
+  return {
+    ...envelope,
+    data: {
+      ...data,
+      // recentDays 仅用于前端柱状图，省掉以防多代理响应超长截断靠后的代理（逐日明细在 codingYear）。
+      agents: data.agents.map((entry) => {
+        const record = object(entry);
+        if (!record) return entry;
+        const copy = { ...record };
+        delete copy.recentDays;
+        return copy;
+      }),
+    },
+  };
+}
+
 const VIEW_SHAPES: Partial<Record<StatusViewKey, (data: unknown) => unknown>> = {
+  coding: codingForModel,
   pulse: pulseForModel,
   codingYear: codingYearForModel,
 };

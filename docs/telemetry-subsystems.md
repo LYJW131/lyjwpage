@@ -165,11 +165,12 @@ Anker 硬件 (BLE) ──> Mac Telemetry Hub ──> POST /api/ingest/mac ──
 ## 7. AI Coding — 多来源 token 用量与年度热力图
 
 ### 来源与事实
-coding agent 的 token 用量有四个来源。来源只报自己观测到的原始事实，合计、排名、「今天」、年度格子都在状态核心一处算；事实类型与校验在 `shared/coding-usage.ts`，来源登记与合并规则在 `shared/coding-usage-sources.ts`。
+coding agent 的 token 用量有六个来源。来源只报自己观测到的原始事实，合计、排名、「今天」、年度格子都在状态核心一处算；事实类型与校验在 `shared/coding-usage.ts`，来源登记与合并规则在 `shared/coding-usage-sources.ts`。
 
 | 来源 | 入口里的位置 | 看得到什么 |
 | --- | --- | --- |
 | `mac` | `/api/ingest/mac` 的 `modules.codingUsage` / `codingActivity` / `codingTokenBuckets` | 这台 Mac 本地日志里的会话 |
+| `omarchy` | `/api/ingest/omarchy` 的同名三键 | 这台 Omarchy 桌面里 T3 Code（Antigravity ACP 与经 `statev2.sqlite` 认领的 Pi 会话）与独立 `agy` 的会话 |
 | `agents` | `/api/ingest/agents` 顶层同名三键 | 账号侧的完整历史（Cursor） |
 | `agents-otlp` | `/api/ingest/agents/otlp`（Claude Code 与 Devin CLI 内置遥测），云端环境的凭据 | 云端环境里 Claude Code 与 Devin CLI 的会话；状态核心把累计值做差、Devin 的 delta 窗口去重后整理成同形的三种事实 |
 | `mac-otlp` | 同一个入口，Mac 的凭据 | Mac 上 Devin CLI 的会话，做法同上；来源按验过的凭据定，不看 payload 自报的属性 |
@@ -230,8 +231,8 @@ coding agent 的 token 用量有四个来源。来源只报自己观测到的原
 - **只收对象键**：上报信封仅包含 `<sha256>.png` 对象键，服务端杜绝接收 Base64 或图片二进制文件，避免增加 Worker 内存开销。
 
 ### Omarchy 桌面
-- Linux 那台 Omarchy 机器由 [`reporters/omarchy-reporter`](../reporters/omarchy-reporter/README.md) 上报前台窗口，是独立来源 `omarchy`，不并进 Mac 的 `desktop`；应用图标同样由上报器直传 R2，信封只带对象键。
-- 状态核心只存最新一份，不推送、不失效缓存，站点暂不展示。
+- Linux 那台 Omarchy 机器由 [`reporters/omarchy-reporter`](../reporters/omarchy-reporter/README.md) 上报前台窗口与本机 coding 用量（`t3code` / `antigravity`），是独立来源 `omarchy`，不并进 Mac 的 `desktop`；应用图标同样由上报器直传 R2，信封只带对象键。
+- 前台窗口只存最新一份，不推送、不失效缓存；随封附带的 `codingUsage` / `codingActivity` / `codingTokenBuckets` 经状态核心并入 coding 用量、活动与 Pulse 24h Tokens / Coding 道。
 
 ---
 

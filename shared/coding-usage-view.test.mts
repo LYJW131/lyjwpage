@@ -218,10 +218,16 @@ test("上下文档位标记与思考档位后缀并进基础模型：[1m] / -hig
         day("2026-09-29", 20, [["gemini-4-neon-medium", 20]]),
       ], { sessionCount: 5 }),
     },
+    agents: {
+      cursor: ledger("cursor", [
+        day("2026-09-28", 55, [["grok-4.7-xhigh-fast", 35], ["grok-4.7-medium-fast", 20]]),
+      ]),
+    },
   });
   assert.deepEqual(view.topModels, [
     { model: "gemini-4-neon", tokens: 110 },
     { model: "claude-opus-5-5", tokens: 70 },
+    { model: "grok-4.7-fast", tokens: 55 },
     { model: "gpt-6", tokens: 50 },
   ]);
   const t3 = view.agents.find((agent) => agent.id === "t3code");
@@ -230,7 +236,12 @@ test("上下文档位标记与思考档位后缀并进基础模型：[1m] / -hig
   assert.equal(t3?.recentTokens7d, 110);
   assert.equal(t3?.recentDays?.length, 14);
   assert.deepEqual(t3?.recentModels, [{ model: "gemini-4-neon", tokens: 110 }]);
-  assert.deepEqual(year.days["2026-09-28"].models, [["gemini-4-neon", 90], ["claude-opus-5-5", 70], ["gpt-6", 50]]);
+  assert.deepEqual(year.days["2026-09-28"].models, [
+    ["gemini-4-neon", 90],
+    ["claude-opus-5-5", 70],
+    ["grok-4.7-fast", 55],
+    ["gpt-6", 50],
+  ]);
   const nowAgents = buildCodingNowAgents({
     "agents-otlp": { agents: [{ id: "claude", lastActivityAt: NOW, model: "claude-opus-5-5[1m]" }] },
     omarchy: { agents: [{ id: "t3code", lastActivityAt: NOW, model: "gemini-4-neon-high" }] },
