@@ -33,6 +33,7 @@ iPhone 那一站的 App 名按 main a2c6e1c 回代码复核过；apple-recent �
 | 来源 | 程序 / 在哪跑 | 入口 · token | 报什么 |
 |---|---|---|---|
 | Mac | Mac Telemetry Hub，菜单栏 App | `/api/ingest/mac` · `lyjwpage-mac` | 前台应用、窗口标题、Apple Music、充电设备、编码用量（本机的日行、最近一次用量事件、5 分钟 token 桶）、时区、Apple Music user token |
+| Omarchy | omarchy-reporter，托盘 App | `/api/ingest/omarchy` · `lyjwpage-omarchy` | 前台应用、窗口标题、编码用量（本机 T3 Code 与独立 `agy` 的日行、最近一次用量事件、5 分钟 token 桶） |
 | iPhone | lyjwpage iOS App，HealthKit 唤醒：圆环按小时（`.hourly`；README 说这一条传 `.immediate` 也会被系统钳到 `.hourly`），训练申请 `.immediate`（`apps/ios/App/Hub/Modules/ActivityModule.swift#observe`、`apps/ios/App/Hub/Modules/WorkoutsModule.swift#startObserving`、`apps/ios/README.md` 的「什么时候会上报」） | `/api/ingest/iphone` · `lyjwpage-iphone`；专注模式由快捷指令另用 `lyjwpage-iphone-focus` 报 | 活动圆环、训练、五分钟步数桶；睡眠 / 正念专注模式（`modules.focus`，首页勿扰卡 `src/components/live/focus-now-card.tsx`） |
 | Home Assistant | 家里 | `/api/ingest/homepod` · `lyjwpage-home-assistant` | HomePod 正在播放。不报 PS5 电源 |
 | PlayStation | playstation-reporter，n100 上的容器 | `/api/ingest/playstation` · `lyjwpage-playstation` | presence、游玩列表、奖杯：拿本机的 PSN 登录态问 Sony 取来，用自己的 Access token 寄到站点。不发 `power` |
@@ -40,7 +41,7 @@ iPhone 那一站的 App 名按 main a2c6e1c 回代码复核过；apple-recent �
 | 服务器 | server-reporter，东京 misaka-jp 容器 | `/api/ingest/server` · `lyjwpage-server` | 服务器状态，固定每 60 秒一次（`reporters/server-reporter/src/config.ts#intervalMs` 的默认值，容器 `.env` 可覆盖） |
 | 编码账号 | agents-reporter，misaka-jp 容器 | `/api/ingest/agents` · `lyjwpage-agents` | 各家编码工具限额；Cursor 账号的用量日行、最近一次用量事件、5 分钟 token 桶 |
 | Quest | discord-reporter，misaka-jp 容器：Bot 连 Discord Gateway，只取 lyjw 的 Discord 账号上 `platform=meta_quest` 的 Playing（`reporters/discord-reporter/README.md`） | `/api/ingest/quest` · `lyjwpage-quest` | Quest 在玩什么：`{version:1, presence:{observedAt, discordStatus, playing}}`（`shared/ingest/quest.ts#prepareQuestReport`）。进实时层、推 `quest-now`（`shared/status-views.ts#STATUS_VIEWS` 的 `questNow`）；在玩时首页出现一张 Now Playing 卡（`src/components/live/quest-now-card.tsx`） |
-| Claude Code 云端 | OTLP JSON（可 gzip），Claude Code 自己发，不是我们写的上报器；云端环境里的 Devin CLI 也推到这里 | `/api/ingest/agents/otlp` · `lyjwpage-claude-cloud` | 云端 token 与费用的累计值（Claude Code 只收 cumulative，Devin CLI 只发 delta）；状态核心做差，落成和别的来源同形的日行、5 分钟桶、最近一次用量事件（`workers/core/src/stores/agents-otlp.ts`）。Mac 上的 Devin CLI 拿 `lyjwpage-mac` 推同一个入口，入口按凭据的权限记成另一个来源 `mac-otlp`（`workers/ingress/README.md`「OTLP：按凭据分来源」）。几处怎么合并见下文「编码用量」 |
+| Claude Code 云端 | OTLP JSON（可 gzip），Claude Code 自己发，不是我们写的上报器；云端环境里的 Devin CLI 也推到这里 | `/api/ingest/agents/otlp` · `lyjwpage-claude-cloud` | 云端 token 与费用的累计值（Claude Code 只收 cumulative，Devin CLI 只发 delta）；状态核心做差，落成和别的来源同形的日行、5 分钟桶、最近一次用量事件（`workers/core/src/stores/agents-otlp.ts`）。Mac 上的 Devin CLI 拿 `lyjwpage-mac` 推同一个入口，入口按凭据权限记成 `mac-otlp`；Omarchy 上的 Claude Code 拿 `lyjwpage-omarchy` 推同一个入口，记成 `omarchy-otlp`（`workers/ingress/README.md`「OTLP：按凭据分来源」）。几处怎么合并见下文「编码用量」 |
 | collector Worker | Cloudflare，cron 每分钟一响，任务表 `workers/collector/src/registry.ts#JOBS` 里的任务各按自己的节奏 | 不走 ingress | 见下文 |
 
 PlayStation 的 presence、游玩列表和奖杯由 `reporters/playstation-reporter` POST 原始信封。presence 里有在玩的游戏时首页出现一张 PlayStation 的 Now Playing 卡（`src/components/live/playstation-now-card.tsx`），开局时刻由 core 按同一款连续上报接续（`workers/core/src/stores/playstation.ts#withStartedAt`），上报器不报。采集 Worker 不拉 PSN，也不持有 PSN 凭据（`docs/ops-facts.md` 里采集 Worker 那一条）。PS5 电源没有来源上报，站点也不显示：PlayStation 信封带 `power` 字段会被入口拒收（`shared/ingest/playstation.ts#preparePlaystationReport`）。状态核心还留着一个没人调用、也没有新数据写入的只读接口 `playstationPower`（契约只加不改，`shared/state-core.ts#StateCoreRpc`），片中不画成活动的链路。
@@ -69,12 +70,12 @@ PlayStation 的 presence、游玩列表和奖杯由 `reporters/playstation-repor
   - Mac 充电头封面：Anker 的源 JPEG 原样上传，扩展名 jpg（`reporters/mac-telemetry-hub/App/MacTelemetryHub/ServiceController.swift#confirmedCoverIconObjectKey`）
 - 信封里只带 `objectKey`。入口按 `shared/asset-url.ts#IMAGE_OBJECT_KEY` 的正则校验（64 位十六进制加 png / webp / jpg / jpeg）。Mac 的应用图标在 `desktop` 模块里是 `iconHash` 加 `iconObjectKey`（`shared/ingest/telemetry.ts#PreparedDesktop`）。
 
-### 编码用量（四个来源）
+### 编码用量（六个来源）
 
-- 各来源只报自己观测到的原始事实，三种形状一样：日行（来源 × agent × 站点日）、5 分钟 token 桶、最近一次用量事件（契约 `shared/coding-usage.ts`）。来源登记在 `shared/coding-usage-sources.ts#CODING_USAGE_SOURCES`：`mac`（Mac 本机的会话记录）、`agents`（agents-reporter 里 Cursor 账号的完整历史）、`agents-otlp`（云端环境的 OTLP：Claude Code 云端线程与云端的 Devin CLI）、`mac-otlp`（Mac 上 Devin CLI 自己推的 OTLP）；两路 OTLP 都是状态核心做差后才成形（见上表）。
+- 各来源只报自己观测到的原始事实，三种形状一样：日行（来源 × agent × 站点日）、5 分钟 token 桶、最近一次用量事件（契约 `shared/coding-usage.ts`）。来源登记在 `shared/coding-usage-sources.ts#CODING_USAGE_SOURCES`：`mac`（Mac 本机的会话记录）、`omarchy`（Omarchy 桌面的 T3 Code 与独立 `agy` 会话记录）、`agents`（agents-reporter 里 Cursor 账号的完整历史）、`agents-otlp`（云端环境的 OTLP：Claude Code 云端线程与云端的 Devin CLI）、`mac-otlp`（Mac 上 Devin CLI 自己推的 OTLP）、`omarchy-otlp`（Omarchy 上 Claude Code 自己推的 OTLP）；三路 OTLP 都是状态核心做差后才成形（见上表）。
 - 合计、排名、去重、年度格子都不归来源，在状态核心一处算（`shared/coding-usage-view.ts#buildCodingUsageView`）：同一个 agent 有账号级来源（Cursor 账号）就只用它，其余来源相加（`shared/coding-usage-sources.ts#resolveCodingUsageSources`）。读出口是 `/api/status/coding`、`/api/status/coding/now`、`/api/status/coding/year`（`shared/status-views.ts#STATUS_VIEWS`）。
 - Pulse 多一条 Tokens 道：各来源的 5 分钟桶全部相加，画的是 token 处理量（输入 + 输出 + 缓存读 + 缓存写入，与站内所有 token 数同口径，见 `shared/coding-usage.ts#codingRowTokens`）在每个 5 分钟桶里的平均值，折成每分钟；它不是模型的生成速度（`workers/core/src/pulse.ts#tokensLaneView`）。卡上「此刻」那个数取最近 `TOKEN_CURRENT_MS`（10 分钟）内最后一个有用量的桶，不是此刻的精确值，口径问题还没修（同文件 `TOKEN_CURRENT_MS`）。
-- 片中只讲到「三处各报原始数，站点这边合并，Pulse 上多一条 token 处理量（5 分钟平均）」，不点存储键和模块名。按地方数仍是三处（Mac、云端、Cursor 账号），Mac 那一处有本机扫描和 OTLP 两路，所以按来源数是四个；画面上说「三处」「Mac · 云端 · Cursor」照旧成立，说「三个来源」不成立。不说「生成速度」「每分钟生成」，也不说它是此刻的精确值。
+- 片中只讲到「多处各报原始数，站点这边合并，Pulse 上多一条 token 处理量（5 分钟平均）」，不点存储键和模块名。按来源数是六个（含 Mac / Omarchy 本机扫描、三路 OTLP 与 Cursor 账号）；不说「生成速度」「每分钟生成」，也不说它是此刻的精确值。
 
 ### collector 的任务
 

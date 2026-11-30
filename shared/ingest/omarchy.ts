@@ -3,9 +3,16 @@ import { INGEST_FUTURE_SKEW_MS } from "@shared/freshness";
 import { object } from "@shared/json";
 import type { OmarchyDesktop, OmarchyPresence } from "@shared/omarchy";
 
+import { CODING_MODULES, prepareCodingModules, type CodingModuleRejection, type CodingModules } from "./coding";
 import { hasStoredImage, type ImageBucket } from "./r2-assets";
 
-export type PreparedOmarchyReport = { source: "omarchy"; receivedAt: number; presence: OmarchyPresence };
+export type PreparedOmarchyReport = {
+  source: "omarchy";
+  receivedAt: number;
+  presence: OmarchyPresence;
+  rejected: CodingModuleRejection[];
+  modules: CodingModules;
+};
 
 function text(value: unknown, max: number): string | null {
   if (value != null && typeof value !== "string") throw new Error("Omarchy 字段必须是字符串或 null");
@@ -50,5 +57,14 @@ export async function prepareOmarchyReport(
     || observedAt > receivedAt + INGEST_FUTURE_SKEW_MS) {
     throw new Error("Invalid Omarchy envelope");
   }
-  return { source: "omarchy", receivedAt, presence: { observedAt, receivedAt, desktop: await desktop(modules.desktop, images) } };
+  const coding = prepareCodingModules(modules, receivedAt);
+  return {
+    source: "omarchy",
+    receivedAt,
+    presence: { observedAt, receivedAt, desktop: await desktop(modules.desktop, images) },
+    rejected: coding.rejected,
+    modules: coding.modules,
+  };
 }
+
+export { CODING_MODULES };

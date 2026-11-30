@@ -98,7 +98,7 @@ test("Cursor activity-only agents envelopes push the whole coding-now payload, a
     assert.equal(pushed.length, 1);
     assert.deepEqual(pushed[0]?.agents, [
       { id: "claude", activity: [{ source: "mac", lastActivityAt: NOW - 10_000, model: "claude-opus-5" }] },
-      { id: "cursor", activity: [{ source: "agents", lastActivityAt: NOW + 30_000, model: "grok-4.7-xhigh" }] },
+      { id: "cursor", activity: [{ source: "agents", lastActivityAt: NOW + 30_000, model: "grok-4.7" }] },
     ], "the whole payload, not a patch of the one row that changed");
 
     const again = await commit(env, await activity(NOW + 120_000, NOW + 40_000));

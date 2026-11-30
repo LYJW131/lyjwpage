@@ -9,6 +9,7 @@ import (
 	"errors"
 	"log"
 	"net/http"
+	"os"
 	"sync/atomic"
 
 	"github.com/egoist/mygo"
@@ -150,6 +151,7 @@ func (h *hub) start() {
 	h.st = status{paused: h.paused}
 	h.refreshTray()
 	ctx, cancel := context.WithCancel(context.Background())
+	home, _ := os.UserHomeDir()
 	r := &reporter{
 		cfg:    h.cfg,
 		dir:    h.dir,
@@ -159,6 +161,7 @@ func (h *hub) start() {
 		poke:   make(chan struct{}, 1),
 		bucket: h.cfg.bucket(),
 		judge:  h.judge,
+		coding: newCodingCollector(home),
 	}
 	if h.cfg.dryRun {
 		r.bucket = nil

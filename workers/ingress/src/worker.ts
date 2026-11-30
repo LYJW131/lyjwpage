@@ -133,7 +133,7 @@ async function commitIngest(env: Env, ctx: ExecutionContext, source: string, raw
 
 async function commitPrepared(env: Env, ctx: ExecutionContext, source: string, command: PreparedIngest): Promise<Response> {
   try {
-    if ((command.source === "mac" || command.source === "agents") && command.rejected.length) {
+    if ((command.source === "mac" || command.source === "omarchy" || command.source === "agents") && command.rejected.length) {
       console.warn("[ingest] rejected", source, describeRejections(command.rejected));
     }
     let data: unknown;
@@ -242,11 +242,13 @@ function unavailable(source: string, why: string): Response {
 }
 
 function receiptData(command: PreparedIngest, data: unknown): unknown {
-  if (command.source !== "mac" && command.source !== "agents") return data;
+  if (command.source !== "mac" && command.source !== "omarchy" && command.source !== "agents") return data;
   const base = data && typeof data === "object" && !Array.isArray(data) ? data : {};
   return command.source === "mac"
     ? { ...base, ignored: command.ignored, rejected: command.rejected }
-    : { ...base, rejected: command.rejected };
+    : command.source === "omarchy" && command.rejected.length === 0
+      ? data
+      : { ...base, rejected: command.rejected };
 }
 
 // 部分接受时仍须归档并公开已收下的训练与圆环，避免实时事实与展示列表分歧。

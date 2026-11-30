@@ -34,9 +34,9 @@ test("活动窗口内算在用，边界含在内；只读公开的活动接口",
       urls.push(String(url));
       assert.ok(init?.signal instanceof AbortSignal);
       assert.equal(init?.headers, undefined);
-      return Response.json(codingNow([{ id: "claude", at: [NOW - 86_400_000, NOW - age] }]));
+      return Response.json(codingNow([{ id: "codex", at: [NOW - 86_400_000, NOW - age] }]));
     };
-    assert.equal((await readActiveAgents(cadence, request, NOW)).has("claude"), expected);
+    assert.equal((await readActiveAgents(cadence, request, NOW)).has("codex"), expected);
     assert.deepEqual(urls, ["https://api.example/api/status/coding/now"]);
   }
 });

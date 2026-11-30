@@ -33,7 +33,7 @@ function capitalize(part: string) {
 
 const MODEL_NAME_ACRONYMS = new Set(["swe", "glm", "oss"]);
 
-function formatModelName(model: string) {
+export function formatModelName(model: string) {
   if (!model) return model;
   const claude = /^claude-([a-z]+)-(\d+)(?:-(\d+))?$/i.exec(model);
   if (claude) {

@@ -6,6 +6,7 @@ export type CodingUsageScope = "device" | "environment" | "account";
 
 export const CODING_USAGE_SOURCES = {
   mac: { scope: "device", ingest: "/api/ingest/mac", otlp: false },
+  omarchy: { scope: "device", ingest: "/api/ingest/omarchy", otlp: false },
   agents: { scope: "account", ingest: "/api/ingest/agents", otlp: false },
   "agents-otlp": { scope: "environment", ingest: "/api/ingest/agents/otlp", otlp: true },
   // 同一个 OTLP 入口，由 ingress 按验过的 Access 凭据（lyjwpage-mac）分到这里：Mac 上 agent 自带遥测推来的用量。
