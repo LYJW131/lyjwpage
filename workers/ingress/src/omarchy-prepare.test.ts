@@ -61,3 +61,20 @@ test("omarchy：信封不对、缺 applicationName、图标字段不合法、时
     await assert.rejects(prepareOmarchyReport(body, NOW, bucket([KEY])));
   }
 });
+
+test("omarchy：合法 coding 模块一并准备，坏的 coding 模块记进 rejected 不阻断 desktop", async () => {
+  const prepared = await prepareOmarchyReport({
+    version: 1,
+    observedAt: NOW - 1_000,
+    modules: {
+      desktop: { applicationName: "T3 Code" },
+      codingUsage: { agents: [] },
+      codingActivity: { collectedAt: NOW - 1_000, agents: [{ id: "t3code", lastActivityAt: NOW - 2_000, model: "gemini-4-neon-high" }] },
+    },
+  }, NOW, bucket([]));
+  assert.equal(prepared.presence.desktop?.applicationName, "T3 Code");
+  assert.equal(prepared.modules.codingUsage, undefined);
+  assert.equal(prepared.modules.codingActivity?.agents[0]?.id, "t3code");
+  assert.equal(prepared.rejected.length, 1);
+  assert.equal(prepared.rejected[0]?.module, "codingUsage");
+});

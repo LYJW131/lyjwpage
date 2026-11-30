@@ -208,14 +208,33 @@ test("只换状态：在存着的视图上改那几格，结果和整份重算�
   assert.equal(applyCodingUsageStatus(view, "agents-otlp", { claude: failed }), null, "no such row: the caller rebuilds");
 });
 
-test("上下文档位标记并进基础模型：[1m] 与无标记的同名模型合计、排名、年度都算一个", () => {
+test("上下文档位标记与思考档位后缀并进基础模型：[1m] / -high / -xhigh 与基础名合计、排名、年度都算一个", () => {
   const { view, year } = build({
     mac: { claude: ledger("claude", [day("2026-09-28", 100, [["claude-opus-5-5", 30], ["gpt-6", 50]])]) },
     "agents-otlp": { claude: ledger("claude", [day("2026-09-28", 40, [["claude-opus-5-5[1m]", 40]])]) },
+    omarchy: {
+      t3code: ledger("t3code", [
+        day("2026-09-28", 90, [["gemini-4-neon-high", 60], ["gemini-4-neon-xhigh", 30]]),
+        day("2026-09-29", 20, [["gemini-4-neon-medium", 20]]),
+      ], { sessionCount: 5 }),
+    },
   });
-  assert.deepEqual(view.topModels, [{ model: "claude-opus-5-5", tokens: 70 }, { model: "gpt-6", tokens: 50 }]);
-  assert.deepEqual(view.agents[0].models, ["claude-opus-5-5", "gpt-6"]);
-  assert.deepEqual(year.days["2026-09-28"].models, [["claude-opus-5-5", 70], ["gpt-6", 50]]);
-  const [agent] = buildCodingNowAgents({ "agents-otlp": { agents: [{ id: "claude", lastActivityAt: NOW, model: "claude-opus-5-5[1m]" }] } });
-  assert.equal(agent.activity[0].model, "claude-opus-5-5");
+  assert.deepEqual(view.topModels, [
+    { model: "gemini-4-neon", tokens: 110 },
+    { model: "claude-opus-5-5", tokens: 70 },
+    { model: "gpt-6", tokens: 50 },
+  ]);
+  const t3 = view.agents.find((agent) => agent.id === "t3code");
+  assert.deepEqual(t3?.models, ["gemini-4-neon"]);
+  assert.equal(t3?.sessionCount, 5);
+  assert.equal(t3?.recentTokens7d, 110);
+  assert.equal(t3?.recentDays?.length, 14);
+  assert.deepEqual(t3?.recentModels, [{ model: "gemini-4-neon", tokens: 110 }]);
+  assert.deepEqual(year.days["2026-09-28"].models, [["gemini-4-neon", 90], ["claude-opus-5-5", 70], ["gpt-6", 50]]);
+  const nowAgents = buildCodingNowAgents({
+    "agents-otlp": { agents: [{ id: "claude", lastActivityAt: NOW, model: "claude-opus-5-5[1m]" }] },
+    omarchy: { agents: [{ id: "t3code", lastActivityAt: NOW, model: "gemini-4-neon-high" }] },
+  });
+  assert.equal(nowAgents.find((a) => a.id === "claude")?.activity[0]?.model, "claude-opus-5-5");
+  assert.equal(nowAgents.find((a) => a.id === "t3code")?.activity[0]?.model, "gemini-4-neon");
 });

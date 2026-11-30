@@ -1,0 +1,116 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"testing"
+	"time"
+)
+
+func writeFile(t *testing.T, path, content string) {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestCodingCollectorSplitsT3AndStandaloneAgy(t *testing.T) {
+	home := t.TempDir()
+	now := time.Date(2026, 12, 1, 4, 30, 0, 0, siteLocation)
+
+	// 1. T3 Antigravity ACP transcript with duplicate step_index (must deduplicate)
+	t3Path := filepath.Join(
+		home, ".t3", "userdata", "providers", "antigravity", "hash1",
+		"antigravity-acp", "brain", "conv-1", ".system_generated", "logs", "transcript.jsonl",
+	)
+	writeFile(t, t3Path, `{"step_index":0,"created_at":"2026-11-30T20:10:00Z","model":"gemini-4-neon-high","input_tokens":100,"cache_read_tokens":900,"output_tokens":50}
+{"step_index":0,"created_at":"2026-11-30T20:10:00Z","model":"gemini-4-neon-high","input_tokens":100,"cache_read_tokens":900,"output_tokens":50}
+{"step_index":1,"created_at":"2026-11-30T20:20:00Z","model":"gemini-flash-worker-agy","input_tokens":20,"cache_read_tokens":80,"output_tokens":10}
+`)
+
+	// 2. T3-claimed Pi session + unclaimed Pi session (unclaimed must be skipped)
+	claimedPi := filepath.Join(home, ".pi", "agent", "sessions", "proj", "s1.jsonl")
+	unclaimedPi := filepath.Join(home, ".pi", "agent", "sessions", "proj", "s2.jsonl")
+	writeFile(t, claimedPi, `{"id":"m1","timestamp":"2026-11-30T20:25:00Z","message":{"model":"anthropic/claude-opus-5-5","usage":{"input":10,"output":40,"cacheRead":200,"cacheWrite":50,"reasoning":12,"totalTokens":300,"cost":{"total":0.15}}}}
+`)
+	writeFile(t, unclaimedPi, `{"id":"m2","timestamp":"2026-11-30T20:26:00Z","message":{"model":"anthropic/claude-opus-5-5","usage":{"input":999,"output":999,"cacheRead":0,"cacheWrite":0,"totalTokens":1998}}}
+`)
+
+	// 3. Standalone agy transcript (separate id: antigravity)
+	agPath := filepath.Join(
+		home, ".gemini", "antigravity", "brain", "ag-1", ".system_generated", "logs", "transcript.jsonl",
+	)
+	writeFile(t, agPath, `{"step_index":0,"created_at":"2026-11-30T19:00:00Z","model":"gemini-4-neon-xhigh","input_tokens":50,"cache_read_tokens":450,"output_tokens":25}
+`)
+
+	// 4. ~/.claude/projects must never be scanned
+	claudePath := filepath.Join(home, ".claude", "projects", "p", "c.jsonl")
+	writeFile(t, claudePath, `{"step_index":0,"created_at":"2026-11-30T20:00:00Z","model":"claude-opus-5","input_tokens":50000,"output_tokens":1000}
+`)
+
+	c := newCodingCollector(home)
+	c.piLister = func(context.Context, string) []string { return []string{claimedPi} }
+
+	got := c.collect(context.Background(), now)
+	if got == nil || got.Usage == nil || got.Activity == nil || got.Buckets == nil {
+		t.Fatalf("expected all three coding modules, got %+v", got)
+	}
+	if len(got.Usage.Agents) != 2 {
+		t.Fatalf("expected 2 agents (t3code, antigravity), got %d", len(got.Usage.Agents))
+	}
+
+	t3 := got.Usage.Agents[0]
+	if t3.ID != "t3code" || *t3.SessionCount != 2 {
+		t.Fatalf("t3code agent mismatch: %+v", t3)
+	}
+	if len(t3.Days) != 1 || t3.Days[0].Date != "2026-12-01" {
+		t.Fatalf("t3code days mismatch: %+v", t3.Days)
+	}
+	// Total = (100+900+50) + (20+80+10) + 300 = 1460
+	if t3.Days[0].TotalTokens != 1460 || t3.Days[0].ReasoningTokens != 12 {
+		t.Fatalf("t3code day tokens mismatch: %+v", t3.Days[0])
+	}
+	// Unpriced Antigravity step marks costComplete=false while Pi cost is preserved.
+	if t3.Days[0].CostComplete || t3.Days[0].APIEquivalentCostUSD != 0.15 {
+		t.Fatalf("t3code cost mismatch: %+v", t3.Days[0])
+	}
+
+	ag := got.Usage.Agents[1]
+	if ag.ID != "antigravity" || *ag.SessionCount != 1 || ag.Days[0].TotalTokens != 525 {
+		t.Fatalf("antigravity mismatch: %+v", ag)
+	}
+
+	// Verify activity latest model for t3code is stripped of provider prefix (claude-opus-5-5 at 20:25Z).
+	if deref(got.Activity.Agents[0].Model) != "claude-opus-5-5" {
+		t.Fatalf("expected latest model claude-opus-5-5, got %q", deref(got.Activity.Agents[0].Model))
+	}
+
+	// Verify buckets alignment and window count (19:00, 20:10, 20:20, 20:25 = 4 buckets)
+	if len(got.Buckets.Windows) != 4 {
+		t.Fatalf("expected 4 five-minute windows, got %d", len(got.Buckets.Windows))
+	}
+	for _, w := range got.Buckets.Windows {
+		if w.From%codingBucketMs != 0 {
+			t.Fatalf("window not aligned to 5m: %d", w.From)
+		}
+	}
+
+	// Verify encodeReport includes coding modules when present and omits when nil.
+	withCoding, err := encodeReport(nil, now, got)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var parsed map[string]any
+	if err := json.Unmarshal(withCoding, &parsed); err != nil {
+		t.Fatal(err)
+	}
+	mods := parsed["modules"].(map[string]any)
+	if mods["codingUsage"] == nil || mods["codingActivity"] == nil || mods["codingTokenBuckets"] == nil {
+		t.Fatalf("expected coding modules in envelope: %s", withCoding)
+	}
+}

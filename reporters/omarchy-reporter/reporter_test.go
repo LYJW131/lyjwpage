@@ -73,7 +73,7 @@ func TestEncodeReport(t *testing.T) {
 		t.Fatalf("icon uploaded: %+v", d)
 	}
 	at := time.UnixMilli(1793933395000)
-	body, err := encodeReport(d, at)
+	body, err := encodeReport(d, at, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -85,7 +85,7 @@ func TestEncodeReport(t *testing.T) {
 		t.Fatalf("got %s", body)
 	}
 	// No focused window still reports, with desktop: null.
-	body, _ = encodeReport(nil, at)
+	body, _ = encodeReport(nil, at, nil)
 	if !strings.Contains(string(body), `"desktop":null`) {
 		t.Fatalf("got %s", body)
 	}

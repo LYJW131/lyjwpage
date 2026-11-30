@@ -19,7 +19,7 @@ function flag(name: string): boolean {
 }
 
 function agentIds(): AgentId[] {
-  const raw = process.env.AGENT_IDS?.trim() || "claude,codex,cursor,antigravity,devin";
+  const raw = process.env.AGENT_IDS?.trim() || "codex,cursor,antigravity,devin";
   const ids: AgentId[] = [];
   for (const part of raw.split(",")) {
     const id = part.trim().toLowerCase();

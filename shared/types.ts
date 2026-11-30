@@ -150,7 +150,7 @@ export type VibeCodingLimit = {
   resetsAt: number | null;
 };
 
-export type CodingUsageSource = "mac" | "agents" | "agents-otlp" | "mac-otlp" | "omarchy-otlp";
+export type CodingUsageSource = "mac" | "omarchy" | "agents" | "agents-otlp" | "mac-otlp" | "omarchy-otlp";
 
 export type CodingUsageTotals = {
   inputTokens: number;
@@ -188,6 +188,16 @@ export type CodingUsageSourceStatus = {
   warning: string | null;
 };
 
+export type CodingUsageAgentDay = {
+  date: string;
+  totalTokens: number;
+};
+
+export type CodingUsageAgentModel = {
+  model: string;
+  tokens: number;
+};
+
 export type CodingUsageAgentView = {
   id: string;
   sources: CodingUsageSource[];
@@ -195,6 +205,11 @@ export type CodingUsageAgentView = {
   latestModel: string | null;
   lastDay: CodingUsageDayTotals | null;
   status: CodingUsageSourceStatus[];
+  // 可选加法字段：供主面板展示近 14 天趋势、模型分布与 7 天合计，旧视图缺省时平滑回退。
+  recentDays?: CodingUsageAgentDay[];
+  recentModels?: CodingUsageAgentModel[];
+  recentTokens7d?: number;
+  sessionCount?: number | null;
 };
 
 export type CodingUsagePayload = {

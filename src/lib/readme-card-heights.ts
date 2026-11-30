@@ -9,7 +9,7 @@ import type { ClaudeResetCards } from "@shared/vibecoding-limits";
 // Vibe Coding 卡底部每个 compact 代理占一行，行数跟着上报的代理变；按 FULL_WIDTH 在浏览器里量得。
 // 须与 src/components/live/vibecoding/compact-agents.tsx 的行高同步。
 export const COMPACT_AGENT_ROW_PX = 57;
-export const VIBE_CODING_BASE_HEIGHT = 724;
+export const VIBE_CODING_BASE_HEIGHT = 657;
 // 重置卡按钮组一行加上方 gap-3；须与 src/components/live/vibecoding/agent-panel.tsx 的摘要区排版同步。
 export const RESET_CARD_TOGGLE_PX = 38;
 
@@ -30,7 +30,7 @@ export function vibeCodingCardHeight({
   now: number;
   limitsServedAt?: number;
 }): number {
-  const claude = rows.find((row) => row.id === "claude");
+  const claude = rows.find((row) => row.id === "claude" && row.row === "featured");
   const clock = clockReading(0, now, limitsServedAt);
   const claudeLimitsStale = claude?.limitsAt != null && clock - claude.limitsAt > AGENT_LIMITS_STALE_MS;
   const limit = claude && !claudeLimitsStale ? weeklyLimit(claude) : null;

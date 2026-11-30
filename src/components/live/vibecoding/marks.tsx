@@ -10,10 +10,11 @@ import { Cloud, Monitor } from "lucide-react";
 import type { ComponentType } from "react";
 import { MODEL_ICON_MAPPINGS, MODEL_ICONS_VERSION } from "virtual:model-icons";
 
+import AppImage from "@/components/app-image";
 import { ClaudeCodeMascot } from "@/components/live/claude-code-mascot";
 import { CodexActivityIndicator, CodexMark } from "@/components/live/codex-activity-indicator";
 import { MacBookProIcon } from "@/components/ui/device-icons";
-import { codingSourceLabel, codingSourceOnMac, type CodingActivityEntry, type CodingAgentRow } from "@/lib/coding-agents";
+import { codingSourceLabel, codingSourceOnMac, codingSourceOnOmarchy, type CodingActivityEntry, type CodingAgentRow } from "@/lib/coding-agents";
 import { modelIconResolver, modelIconUrl, type BundledModelIcon } from "@/lib/model-icon";
 import { cn } from "@/lib/utils";
 
@@ -28,13 +29,26 @@ export function ActiveBadge({ sources }: { sources: CodingActivityEntry["source"
       {sources.map((source, index) =>
         codingSourceOnMac(source) ? (
           <MacBookProIcon key={source} className="size-3.5" aria-label={labels[index]} />
-        ) : source === "omarchy-otlp" ? (
+        ) : codingSourceOnOmarchy(source) ? (
           <Monitor key={source} className="size-3.5" aria-label={labels[index]} />
         ) : (
           <Cloud key={source} className="size-3.5" aria-label={labels[index]} />
         ),
       )}
     </span>
+  );
+}
+
+function T3CodeMark({ className }: { className?: string }) {
+  return (
+    <AppImage
+      src="/agents/t3code.webp"
+      alt=""
+      width={24}
+      height={24}
+      unoptimized
+      className={cn("size-5 shrink-0", className)}
+    />
   );
 }
 
@@ -56,6 +70,8 @@ export function BrandMark({
   className?: string;
 }) {
   switch (icon) {
+    case "t3code":
+      return <T3CodeMark className={className} />;
     case "x":
       return <XMark className={className} />;
     case "antigravity":
@@ -140,6 +156,13 @@ export function RankMark({ rank }: { rank: number }) {
 
 export function FeaturedMark({ row, active }: { row: Pick<CodingAgentRow, "id" | "icon" | "label">; active: boolean }) {
   if (row.id === "claude") return <ClaudeCodeMascot size={24} animated={active} />;
+  if (row.id === "t3code") {
+    return (
+      <span className="flex size-6 shrink-0 items-center justify-center" aria-hidden>
+        <T3CodeMark className="size-6" />
+      </span>
+    );
+  }
   if (active) return <CodexActivityIndicator active />;
   return (
     <span className="flex size-5 shrink-0 items-center justify-center" aria-hidden>
