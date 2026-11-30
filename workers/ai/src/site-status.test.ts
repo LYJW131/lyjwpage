@@ -368,4 +368,10 @@ test("coding 视图省掉前端柱图用的 recentDays，多代理场景不截�
   assert.ok(t3);
   assert.equal("recentDays" in t3, false);
   assert.equal(t3.recentTokens7d, 30);
+
+  const full = await run({ views: ["coding"], detail: "full", query: "t3code" }, fakeIO(() => ({ ok: true, data: payload })));
+  const fullParsed = JSON.parse(section(full.text, "coding").json).data;
+  assert.equal(fullParsed.agents.items.length, 1);
+  assert.equal(fullParsed.agents.items[0].id, "t3code");
+  assert.equal(fullParsed.agents.items[0].recentDays.length, 14);
 });
