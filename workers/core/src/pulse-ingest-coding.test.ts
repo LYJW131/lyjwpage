@@ -69,6 +69,14 @@ test("Coding observations keep foreground changes and idle heartbeats, and stop 
   assert.equal(rows[3].available, false);
 }));
 
+test("T3 Code 前台窗口会被记为 coding 应用", withStorage(async (storage) => {
+  await inRequest(() => recordTelemetryEnvelope(envelope(T0, ["desktop"], {
+    desktop: { applicationName: "T3 Code (Nightly)", bundleIdentifier: "com.t3tools.t3code" },
+  }), T0));
+  const rows = (await storage.listRange(codingObservationsKey(), 0, -1)).map((raw) => JSON.parse(raw));
+  assert.deepEqual(rows.map((row) => row.desktop), [{ application: "T3 Code (Nightly)", coding: true }]);
+}));
+
 test("Cursor history success renews independent account observations even without newer activity", withStorage(async (storage) => {
   const at = Date.now();
   const usage = (t: number, extra: Record<string, unknown> = {}) => ({

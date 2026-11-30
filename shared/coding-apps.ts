@@ -10,6 +10,8 @@ const CODING_BUNDLE_IDS = new Set([
   "dev.warp.Warp-Stable",
   "com.openai.codex",
   "ai.opencode.desktop",
+  "com.t3tools.t3code",
+  "com.t3tools.T3Code",
 ]);
 
 export function isCodingApp(
@@ -24,6 +26,15 @@ export function isCodingApp(
     if (lower.includes("antigravity")) return true;
     if (lower.includes("ghostty")) return true;
     if (lower.startsWith("com.jetbrains.")) return true;
+    if (
+      lower === "t3code" ||
+      lower === "t3-code" ||
+      lower === "com.t3tools.t3code" ||
+      lower.startsWith("com.t3tools.t3code.") ||
+      lower.startsWith("com.t3tools.t3code-")
+    ) {
+      return true;
+    }
     if (
       lower.includes("claude-code") ||
       lower.includes("claudecode") ||
@@ -42,6 +53,9 @@ export function isCodingApp(
     name.includes("ghostty") ||
     name.includes("claude") ||
     name.includes("opencode") ||
+    name.includes("t3 code") ||
+    name.includes("t3code") ||
+    name === "t3-code" ||
     name === "codex" ||
     name === "grok" ||
     name === "grok build" ||
