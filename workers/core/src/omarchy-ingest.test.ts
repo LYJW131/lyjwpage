@@ -97,7 +97,7 @@ test("omarchy 附带的 coding 三模块入库进 coding/now/pulse，且 t3code 
     const result = await commit(env, command);
     assert.equal(result.ok, true);
 
-    const usage = await inRequest(env, () => getCodingUsage(NOW));
+    const usage = await inRequest(env, () => getCodingUsage());
     const t3 = usage.agents.find((agent) => agent.id === "t3code");
     assert.equal(t3?.sources.includes("omarchy"), true);
     assert.equal(t3?.sessionCount, 12);
@@ -112,13 +112,12 @@ test("omarchy 附带的 coding 三模块入库进 coding/now/pulse，且 t3code 
   } finally { installTestStorage(null); }
 });
 
-test("跨站点日时无用量变化的心跳与闲置读取都会推进近 14 天与 7 天滚动窗口", async () => {
+test("跨站点日时无用量变化的心跳会推进近 14 天与 7 天滚动窗口", async () => {
   installTestStorage(new FakeStorage());
   const env = testEnv();
   try {
     const nov30 = Date.parse("2026-11-30T04:00:00Z");
     const dec01 = Date.parse("2026-12-01T04:00:00Z");
-    const dec15 = Date.parse("2026-12-15T04:00:00Z");
     const reportAt = (at: number) => prepareIngest("omarchy", {
       version: 1,
       observedAt: at - 1_000,
@@ -150,24 +149,17 @@ test("跨站点日时无用量变化的心跳与闲置读取都会推进近 14 �
     }, at);
 
     assert.equal((await commit(env, await reportAt(nov30) as CoreCommand)).ok, true);
-    const onNov30 = await inRequest(env, () => getCodingUsage(nov30));
+    const onNov30 = await inRequest(env, () => getCodingUsage());
     const t3Nov30 = onNov30.agents.find((a) => a.id === "t3code");
     assert.equal(t3Nov30?.recentDays?.at(-1)?.date, "2026-11-30");
     assert.equal(t3Nov30?.recentTokens7d, 100);
 
     // 次日同账本心跳推进窗口：11-24 滑出 7 天窗、仍留在 14 天窗。
     assert.equal((await commit(env, await reportAt(dec01) as CoreCommand)).ok, true);
-    const onDec01 = await inRequest(env, () => getCodingUsage(dec01));
+    const onDec01 = await inRequest(env, () => getCodingUsage());
     const t3Dec01 = onDec01.agents.find((a) => a.id === "t3code");
     assert.equal(t3Dec01?.recentDays?.at(-1)?.date, "2026-12-01");
     assert.equal(t3Dec01?.recentTokens7d, 0);
     assert.deepEqual(t3Dec01?.recentModels, [{ model: "gemini-4-neon", tokens: 100 }]);
-
-    // 即使此后无新心跳，12-15 读取也会按当前站点日推进窗口，11-24 滑出 14 天窗。
-    const onDec15 = await inRequest(env, () => getCodingUsage(dec15));
-    const t3Dec15 = onDec15.agents.find((a) => a.id === "t3code");
-    assert.equal(t3Dec15?.recentDays?.at(-1)?.date, "2026-12-15");
-    assert.equal(t3Dec15?.recentTokens7d, 0);
-    assert.deepEqual(t3Dec15?.recentModels, []);
   } finally { installTestStorage(null); }
 });

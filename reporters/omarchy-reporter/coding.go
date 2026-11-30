@@ -127,7 +127,7 @@ type cachedTranscript struct {
 // codingCollector incrementally scans local T3 Code (Antigravity ACP + T3-claimed Pi)
 // and standalone Antigravity (`agy`) JSONL transcripts without touching ~/.claude/projects
 // (already covered by omarchy-otlp), persisting per-session aggregates so deleting old
-// session logs on disk never drops previously reported totals or 24h Pulse buckets.
+// session logs on disk never drops previously reported totals.
 type codingCollector struct {
 	homeDir    string
 	ledgerPath string
@@ -479,37 +479,24 @@ func (c *codingCollector) collect(ctx context.Context, now time.Time) *codingMod
 		"antigravity": agScans,
 	}
 
-	bucketTo := nowMs
-	bucketFrom := ((nowMs - codingBucketSpanMs) / codingBucketMs) * codingBucketMs
-	if bucketFrom >= bucketTo {
-		bucketFrom = bucketTo - codingBucketMs
-	}
-
 	c.mu.Lock()
 	ledger := c.loadLedgerLocked()
 	dirty := false
 	for _, agentID := range []string{"t3code", "antigravity"} {
 		scans := scansByAgent[agentID]
-		seen := make(map[string]struct{}, len(scans))
-		if len(scans) > 0 && ledger.Agents[agentID] == nil {
+		if len(scans) == 0 {
+			continue
+		}
+		if ledger.Agents[agentID] == nil {
 			ledger.Agents[agentID] = map[string]*persistedSession{}
 		}
 		for _, sc := range scans {
-			seen[sc.path] = struct{}{}
-			next := summarizeSession(sc.events, nowMs, bucketFrom)
+			next := summarizeSession(sc.events, nowMs)
 			if len(next.Days) == 0 {
 				continue
 			}
 			if !sameSession(ledger.Agents[agentID][sc.path], next) {
 				ledger.Agents[agentID][sc.path] = next
-				dirty = true
-			}
-		}
-		for path, sess := range ledger.Agents[agentID] {
-			if _, ok := seen[path]; ok {
-				continue
-			}
-			if pruneSessionBuckets(sess, bucketFrom) {
 				dirty = true
 			}
 		}
@@ -532,6 +519,12 @@ func (c *codingCollector) collect(ctx context.Context, now time.Time) *codingMod
 	usageAgents := make([]CodingUsageAgent, 0, len(agentOrder))
 	activityAgents := make([]CodingActivityAgent, 0, len(agentOrder))
 	bucketAgents := make([]CodingTokenBucketAgentState, 0, len(agentOrder))
+
+	bucketTo := nowMs
+	bucketFrom := ((nowMs - codingBucketSpanMs) / codingBucketMs) * codingBucketMs
+	if bucketFrom >= bucketTo {
+		bucketFrom = bucketTo - codingBucketMs
+	}
 
 	type bucketKey struct {
 		agentID string
@@ -575,27 +568,33 @@ func (c *codingCollector) collect(ctx context.Context, now time.Time) *codingMod
 					da.models[m] += tok
 				}
 			}
-			for _, b := range sess.Buckets {
-				if b.From < bucketFrom || b.From >= bucketTo {
+		}
+
+		for _, sc := range scansByAgent[agentID] {
+			for _, ev := range sc.events {
+				if ev.tsMs > nowMs+60_000 {
 					continue
 				}
-				wm := windowsMap[b.From]
-				if wm == nil {
-					wm = map[bucketKey]*bucketAgg{}
-					windowsMap[b.From] = wm
+				if ev.tsMs >= bucketFrom && ev.tsMs < bucketTo {
+					winStart := (ev.tsMs / codingBucketMs) * codingBucketMs
+					wm := windowsMap[winStart]
+					if wm == nil {
+						wm = map[bucketKey]*bucketAgg{}
+						windowsMap[winStart] = wm
+					}
+					bk := bucketKey{agentID: agentID, model: ev.model}
+					agg := wm[bk]
+					if agg == nil {
+						agg = &bucketAgg{}
+						wm[bk] = agg
+					}
+					agg.in += ev.inputTokens
+					agg.out += ev.outputTokens
+					agg.cr += ev.cacheRead
+					agg.cw += ev.cacheCreation
+					agg.reas += ev.reasoning
+					agg.count++
 				}
-				bk := bucketKey{agentID: agentID, model: b.Model}
-				agg := wm[bk]
-				if agg == nil {
-					agg = &bucketAgg{}
-					wm[bk] = agg
-				}
-				agg.in += b.InputTokens
-				agg.out += b.OutputTokens
-				agg.cr += b.CacheReadTokens
-				agg.cw += b.CacheCreationTokens
-				agg.reas += b.ReasoningTokens
-				agg.count += b.EventCount
 			}
 		}
 

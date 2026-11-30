@@ -99,11 +99,7 @@ function dayTotals(date: string, totals: DayTotals): CodingUsageDayTotals {
   };
 }
 
-function summarizeCodingUsage(
-  stored: StoredCodingUsage,
-  updatedAt: number,
-  windowAt: number,
-): { view: CodingUsagePayload; byDate: Map<string, DayTotals>; yearStart: string } {
+export function buildCodingUsageView(stored: StoredCodingUsage, updatedAt: number, windowAt = updatedAt): CodingUsageViews {
   const ids = [...new Set(CODING_USAGE_SOURCE_NAMES.flatMap((source) => Object.keys(stored[source] ?? {})))].sort();
   const yearStart = zonedDay(windowAt - (CODING_YEAR_KEEP_DAYS - 1) * DAY_MS, site.timezone);
   const recentDates = Array.from({ length: CODING_AGENT_RECENT_DAYS }, (_, index) =>
@@ -187,15 +183,6 @@ function summarizeCodingUsage(
     topModels: ranked(totals.models).slice(0, CODING_TOP_MODELS).map(([model, tokens]) => ({ model, tokens })),
     agents,
   };
-  return { view, byDate, yearStart };
-}
-
-export function buildCodingUsagePayload(stored: StoredCodingUsage, updatedAt: number, windowAt = updatedAt): CodingUsagePayload {
-  return summarizeCodingUsage(stored, updatedAt, windowAt).view;
-}
-
-export function buildCodingUsageView(stored: StoredCodingUsage, updatedAt: number, windowAt = updatedAt): CodingUsageViews {
-  const { view, byDate, yearStart } = summarizeCodingUsage(stored, updatedAt, windowAt);
   const year: CodingUsageYearView = {
     updatedAt,
     days: Object.fromEntries([...byDate]

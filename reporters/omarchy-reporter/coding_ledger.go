@@ -21,20 +21,8 @@ type persistedSessionDay struct {
 	Models              map[string]int64 `json:"models"`
 }
 
-type persistedSessionBucket struct {
-	From                int64  `json:"from"`
-	Model               string `json:"model,omitempty"`
-	InputTokens         int64  `json:"inputTokens"`
-	OutputTokens        int64  `json:"outputTokens"`
-	CacheReadTokens     int64  `json:"cacheReadTokens"`
-	CacheCreationTokens int64  `json:"cacheCreationTokens"`
-	ReasoningTokens     int64  `json:"reasoningTokens"`
-	EventCount          int64  `json:"eventCount"`
-}
-
 type persistedSession struct {
 	Days        map[string]*persistedSessionDay `json:"days"`
-	Buckets     []persistedSessionBucket        `json:"buckets,omitempty"`
 	LatestTs    int64                           `json:"latestTs"`
 	LatestModel string                          `json:"latestModel,omitempty"`
 }
@@ -87,14 +75,8 @@ func (c *codingCollector) saveLedgerLocked(l *codingLedger) {
 	_ = os.Rename(tmp, c.ledgerPath)
 }
 
-func summarizeSession(events []tokenEvent, nowMs, bucketFrom int64) *persistedSession {
+func summarizeSession(events []tokenEvent, nowMs int64) *persistedSession {
 	s := &persistedSession{Days: map[string]*persistedSessionDay{}}
-	type sessionBucketKey struct {
-		from  int64
-		model string
-	}
-	bucketMap := map[sessionBucketKey]*persistedSessionBucket{}
-
 	for _, ev := range events {
 		if ev.tsMs > nowMs+60_000 {
 			continue
@@ -127,60 +109,8 @@ func summarizeSession(events []tokenEvent, nowMs, bucketFrom int64) *persistedSe
 				s.LatestModel = ev.model
 			}
 		}
-		if ev.tsMs >= bucketFrom && ev.tsMs < nowMs {
-			winStart := (ev.tsMs / codingBucketMs) * codingBucketMs
-			bk := sessionBucketKey{from: winStart, model: ev.model}
-			b := bucketMap[bk]
-			if b == nil {
-				b = &persistedSessionBucket{From: winStart, Model: ev.model}
-				bucketMap[bk] = b
-			}
-			b.InputTokens += ev.inputTokens
-			b.OutputTokens += ev.outputTokens
-			b.CacheReadTokens += ev.cacheRead
-			b.CacheCreationTokens += ev.cacheCreation
-			b.ReasoningTokens += ev.reasoning
-			b.EventCount++
-		}
-	}
-
-	if len(bucketMap) > 0 {
-		s.Buckets = make([]persistedSessionBucket, 0, len(bucketMap))
-		for _, b := range bucketMap {
-			s.Buckets = append(s.Buckets, *b)
-		}
-		sort.Slice(s.Buckets, func(i, j int) bool {
-			if s.Buckets[i].From != s.Buckets[j].From {
-				return s.Buckets[i].From < s.Buckets[j].From
-			}
-			return s.Buckets[i].Model < s.Buckets[j].Model
-		})
 	}
 	return s
-}
-
-func pruneSessionBuckets(s *persistedSession, bucketFrom int64) bool {
-	if s == nil || len(s.Buckets) == 0 {
-		return false
-	}
-	kept := s.Buckets[:0]
-	pruned := false
-	for _, b := range s.Buckets {
-		if b.From >= bucketFrom {
-			kept = append(kept, b)
-		} else {
-			pruned = true
-		}
-	}
-	if !pruned {
-		return false
-	}
-	if len(kept) == 0 {
-		s.Buckets = nil
-	} else {
-		s.Buckets = append([]persistedSessionBucket(nil), kept...)
-	}
-	return true
 }
 
 func sameSession(a, b *persistedSession) bool {

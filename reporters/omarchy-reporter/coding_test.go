@@ -163,60 +163,6 @@ func TestCodingCollectorPreservesHistoryAfterSessionLogDeletion(t *testing.T) {
 	}
 }
 
-func TestCodingCollectorPreservesRecentPulseBucketsAfterDeletion(t *testing.T) {
-	home := t.TempDir()
-	ledgerPath := filepath.Join(home, "ledger.json")
-	s1Path := filepath.Join(
-		home, ".t3", "userdata", "providers", "antigravity", "h1",
-		"antigravity-acp", "brain", "conv-1005", ".system_generated", "logs", "transcript.jsonl",
-	)
-	s2Path := filepath.Join(
-		home, ".t3", "userdata", "providers", "antigravity", "h1",
-		"antigravity-acp", "brain", "conv-1015", ".system_generated", "logs", "transcript.jsonl",
-	)
-	// Both sessions fall within the 24h Pulse window (10:05 and 10:15 CST).
-	writeFile(t, s1Path, `{"step_index":0,"created_at":"2026-12-01T02:05:10Z","model":"gemini-4-neon-high","input_tokens":10000,"cache_read_tokens":90000,"output_tokens":0}
-`)
-	writeFile(t, s2Path, `{"step_index":0,"created_at":"2026-12-01T02:15:10Z","model":"gemini-4-neon-high","input_tokens":20000,"cache_read_tokens":180000,"output_tokens":0}
-`)
-
-	now1 := time.Date(2026, 12, 1, 11, 0, 0, 0, siteLocation)
-	c1 := newCodingCollector(home)
-	c1.ledgerPath = ledgerPath
-	c1.piLister = nil
-	r1 := c1.collect(context.Background(), now1)
-	if r1 == nil || len(r1.Buckets.Windows) != 2 {
-		t.Fatalf("expected 2 pulse windows before deletion, got %+v", r1)
-	}
-
-	// Delete the 10:05 session while still inside the 24h window.
-	if err := os.Remove(s1Path); err != nil {
-		t.Fatal(err)
-	}
-	c2 := newCodingCollector(home)
-	c2.ledgerPath = ledgerPath
-	c2.piLister = nil
-	r2 := c2.collect(context.Background(), now1.Add(5*time.Minute))
-	if r2 == nil || len(r2.Buckets.Windows) != 2 {
-		t.Fatalf("expected 2 pulse windows preserved after deleting recent log, got %+v", r2.Buckets)
-	}
-	var sumTokens int64
-	for _, w := range r2.Buckets.Windows {
-		for _, a := range w.Agents {
-			sumTokens += a.InputTokens + a.CacheReadTokens
-		}
-	}
-	if sumTokens != 300_000 {
-		t.Fatalf("expected 300000 tokens across preserved windows, got %d", sumTokens)
-	}
-
-	// Once 25h have elapsed, stale persisted buckets are pruned from both report and ledger.
-	r3 := c2.collect(context.Background(), now1.Add(25*time.Hour))
-	if r3 == nil || len(r3.Buckets.Windows) != 0 {
-		t.Fatalf("expected 0 pulse windows after 25h, got %+v", r3.Buckets)
-	}
-}
-
 func TestQueryT3PiSessionPathsWithSQLite(t *testing.T) {
 	if _, err := exec.LookPath("sqlite3"); err != nil {
 		t.Skip("sqlite3 not installed")
