@@ -255,6 +255,7 @@ export function T3HeroPanel({
   const sessionCount = row.usage?.sessionCount ?? null;
   const avgActive = activeDays14d > 0 ? total14d / activeDays14d : 0;
 
+  // 布局高度改了要重量 src/lib/readme-card-heights.ts#T3_HERO_PANEL_PX，README 卡按它算高度。
   return (
     <div className="grid min-w-0 gap-5 p-4 lg:p-5">
       <div className="flex items-center justify-between gap-3">
