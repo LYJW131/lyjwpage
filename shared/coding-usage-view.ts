@@ -99,11 +99,11 @@ function dayTotals(date: string, totals: DayTotals): CodingUsageDayTotals {
   };
 }
 
-export function buildCodingUsageView(stored: StoredCodingUsage, updatedAt: number): CodingUsageViews {
+export function buildCodingUsageView(stored: StoredCodingUsage, updatedAt: number, windowAt = updatedAt): CodingUsageViews {
   const ids = [...new Set(CODING_USAGE_SOURCE_NAMES.flatMap((source) => Object.keys(stored[source] ?? {})))].sort();
-  const yearStart = zonedDay(updatedAt - (CODING_YEAR_KEEP_DAYS - 1) * DAY_MS, site.timezone);
+  const yearStart = zonedDay(windowAt - (CODING_YEAR_KEEP_DAYS - 1) * DAY_MS, site.timezone);
   const recentDates = Array.from({ length: CODING_AGENT_RECENT_DAYS }, (_, index) =>
-    zonedDay(updatedAt - (CODING_AGENT_RECENT_DAYS - 1 - index) * DAY_MS, site.timezone),
+    zonedDay(windowAt - (CODING_AGENT_RECENT_DAYS - 1 - index) * DAY_MS, site.timezone),
   );
   const recent7dStart = recentDates[CODING_AGENT_RECENT_DAYS - 7]!;
 
