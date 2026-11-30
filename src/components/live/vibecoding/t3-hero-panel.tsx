@@ -270,6 +270,11 @@ export function T3HeroPanel({
               row.label
             )}
           </span>
+          {row.id === "t3code" && (
+            <span className="shrink-0 whitespace-nowrap text-xs text-muted-foreground">
+              (Nightly)
+            </span>
+          )}
         </div>
         <span className="flex min-w-0 flex-col items-end gap-1">
           {active ? (
