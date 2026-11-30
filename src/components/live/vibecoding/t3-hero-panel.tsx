@@ -95,9 +95,9 @@ function ModelDistribution({ models, total }: { models: readonly CodingUsageAgen
                   style={{ width: `${fill}%` }}
                 />
               </div>
-              <div className="whitespace-nowrap text-right font-mono text-xs tabular-nums text-muted-foreground">
-                <span className="text-foreground">{formatCompactTokens(entry.tokens)}</span>{" "}
-                <span>{shareLabel}</span>
+              <div className="flex items-baseline justify-end gap-1 whitespace-nowrap font-mono text-xs tabular-nums text-muted-foreground">
+                <span className="text-foreground">{formatCompactTokens(entry.tokens)}</span>
+                <span className="min-w-6 shrink-0 text-right">{shareLabel}</span>
               </div>
             </div>
           );
