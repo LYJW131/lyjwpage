@@ -9,6 +9,9 @@ import type { ClaudeResetCards } from "@shared/vibecoding-limits";
 // Vibe Coding 卡底部每个 compact 代理占一行，行数跟着上报的代理变；按 FULL_WIDTH 在浏览器里量得。
 // 须与 src/components/live/vibecoding/compact-agents.tsx 的行高同步。
 export const COMPACT_AGENT_ROW_PX = 57;
+// 多账号 compact 代理（同一厂商头下挂 N 条账号进度条）的基础高与每条子行增量；须与 compact-agents.tsx 同步。
+export const COMPACT_MULTI_ACCOUNT_BASE_PX = 45;
+export const COMPACT_MULTI_ACCOUNT_ITEM_PX = 40;
 // 卡头 + TotalUsage 高度（不含 featured 主面板）；按 FULL_WIDTH 在浏览器里量得。
 export const VIBE_CODING_HEADER_HEIGHT = 259;
 // T3 Code 主面板高度；须与 src/components/live/vibecoding/t3-hero-panel.tsx 同步。
@@ -46,10 +49,20 @@ export function vibeCodingCardHeight({
   const featuredHeight = rows
     .filter((row) => row.row === "featured")
     .reduce((sum, row) => sum + (row.id === "t3code" ? T3_HERO_PANEL_PX : FEATURED_AGENT_PANEL_PX), 0);
+  const compactHeight = rows
+    .filter((row) => row.row === "compact")
+    .reduce(
+      (sum, row) =>
+        sum +
+        (row.accounts.length > 1
+          ? COMPACT_MULTI_ACCOUNT_BASE_PX + row.accounts.length * COMPACT_MULTI_ACCOUNT_ITEM_PX
+          : COMPACT_AGENT_ROW_PX),
+      0,
+    );
   return (
     VIBE_CODING_HEADER_HEIGHT
     + featuredHeight
-    + rows.filter((row) => row.row === "compact").length * COMPACT_AGENT_ROW_PX
+    + compactHeight
     + (resetCardToggleShown ? RESET_CARD_TOGGLE_PX : 0)
   );
 }

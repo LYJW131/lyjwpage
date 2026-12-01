@@ -2,6 +2,14 @@
 import { object, text } from "./json.ts";
 import type { VibeCodingLimit, VibeCodingPlan } from "./types.ts";
 
+export type AgentAccountLimits = {
+  id: string;
+  label: string;
+  plan: VibeCodingPlan | null;
+  limits: VibeCodingLimit[];
+  limitsError: string | null;
+};
+
 export type ParsedAgentLimitsRow = {
   id: string;
   plan: VibeCodingPlan | null;
@@ -9,6 +17,8 @@ export type ParsedAgentLimitsRow = {
   limitsError: string | null;
   // epoch 毫秒：过了这一刻这家的登录续期失效，要重新登录。只有带登录期限的来源报（目前是 Claude）。
   authRefreshExpiresAt: number | null;
+  // 同一厂商下挂多个脱敏账号时按配置顺序列出；单号可省略，保证向后兼容。
+  accounts?: AgentAccountLimits[];
 };
 
 export type ParsedAgentLimits = {
@@ -47,6 +57,27 @@ function normalizeLimits(value: unknown): VibeCodingLimit[] {
   });
 }
 
+function normalizeAccounts(value: unknown): AgentAccountLimits[] | undefined {
+  if (!Array.isArray(value) || value.length === 0) return undefined;
+  const seen = new Set<string>();
+  const accounts: AgentAccountLimits[] = [];
+  for (const entry of value) {
+    const row = object(entry);
+    const id = row ? text(row.id) : null;
+    if (!row || !id || seen.has(id)) continue;
+    seen.add(id);
+    const plan = normalizePlan(row.plan);
+    accounts.push({
+      id,
+      label: text(row.label) ?? plan?.label ?? id,
+      plan,
+      limits: normalizeLimits(row.limits),
+      limitsError: text(row.limitsError),
+    });
+  }
+  return accounts.length > 0 ? accounts : undefined;
+}
+
 export function normalizeAgentLimits(input: unknown): ParsedAgentLimits | null {
   const root = object(input);
   if (!root || !Array.isArray(root.agents)) return null;
@@ -58,12 +89,14 @@ export function normalizeAgentLimits(input: unknown): ParsedAgentLimits | null {
     const id = row ? text(row.id) : null;
     if (!row || !id || seen.has(id)) return null;
     seen.add(id);
+    const accounts = normalizeAccounts(row.accounts);
     agents.push({
       id,
       plan: normalizePlan(row.plan),
       limits: normalizeLimits(row.limits),
       limitsError: text(row.limitsError),
       authRefreshExpiresAt: positiveOrNull(row.authRefreshExpiresAt),
+      ...(accounts && { accounts }),
     });
   }
   if (agents.length === 0) return null;

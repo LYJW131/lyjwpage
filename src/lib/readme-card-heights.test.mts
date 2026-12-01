@@ -4,6 +4,8 @@ import test from "node:test";
 import type { CodingAgentRow } from "@/lib/coding-agents";
 import {
   COMPACT_AGENT_ROW_PX,
+  COMPACT_MULTI_ACCOUNT_BASE_PX,
+  COMPACT_MULTI_ACCOUNT_ITEM_PX,
   FEATURED_AGENT_PANEL_PX,
   PLAYSTATION_BASE_HEIGHT,
   RESET_CARD_TOGGLE_PX,
@@ -32,11 +34,12 @@ function claudeRow(overrides: Partial<CodingAgentRow> = {}): CodingAgentRow {
     limitsError: null,
     limitsAt: NOW - 60_000,
     authRefreshExpiresAt: null,
+    accounts: [],
     ...overrides,
   };
 }
 
-function compactRow(id: string): CodingAgentRow {
+function compactRow(id: string, overrides: Partial<CodingAgentRow> = {}): CodingAgentRow {
   return {
     id,
     label: id,
@@ -49,6 +52,8 @@ function compactRow(id: string): CodingAgentRow {
     limitsError: null,
     limitsAt: null,
     authRefreshExpiresAt: null,
+    accounts: [],
+    ...overrides,
   };
 }
 
@@ -69,6 +74,17 @@ test("vibeCodingCardHeight：按实际渲染的 featured 主面板与 compact �
     VIBE_CODING_BASE_HEIGHT + 4 * COMPACT_AGENT_ROW_PX,
   );
   assert.equal(VIBE_CODING_BASE_HEIGHT, VIBE_CODING_HEADER_HEIGHT + T3_HERO_PANEL_PX);
+
+  const twoAccountsAgy = compactRow("antigravity", {
+    accounts: [
+      { id: "ultra", label: "Google AI Ultra", plan: { tier: "Google AI Ultra", label: "Google AI Ultra" }, limits: [], limitsError: null },
+      { id: "default", label: "Google AI Pro", plan: { tier: "Google AI Pro", label: "Google AI Pro" }, limits: [], limitsError: null },
+    ],
+  });
+  assert.equal(
+    vibeCodingCardHeight({ rows: [t3Row, twoAccountsAgy, compactRow("devin")], history: null, resetCards: null, now: NOW }),
+    VIBE_CODING_BASE_HEIGHT + COMPACT_MULTI_ACCOUNT_BASE_PX + 2 * COMPACT_MULTI_ACCOUNT_ITEM_PX + COMPACT_AGENT_ROW_PX,
+  );
 });
 
 test("vibeCodingCardHeight：Claude 限额缺失或过期时无 forecast，即使手上有周重置卡也不加 38px", () => {

@@ -61,7 +61,8 @@ Cursor 用量不按家分档：有哪家到期才有这一轮，每轮都顺带�
 | `AGENT_IDS` | | 逗号分隔，默认集合见 `src/config.ts#agentIds` |
 | `CODEX_HOME` | | Codex 凭据目录，默认 `$HOME/.codex` |
 | `CURSOR_AUTH_TOKEN` | | 直接注入 Cursor JWT。没有就读 `$XDG_CONFIG_HOME/cursor/auth.json`（默认 `/data/.config/cursor/auth.json`） |
-| `ANTIGRAVITY_PLAN_LABEL` | | Antigravity 的订阅名，如 `Google AI Pro`。配额接口不带订阅（IDE 里那句来自 Windsurf 那套 language server 问 aicode.googleapis.com 的 gRPC，CLI 从不显示；`loadCodeAssist` 回的 free-tier 是 Code Assist 档位不是订阅），只能人工指定；空 = 不渲染套餐 |
+| `ANTIGRAVITY_PLAN_LABEL` | | 单号 Antigravity 的订阅名，如 `Google AI Pro`。配额接口不带订阅（IDE 里那句来自 Windsurf 那套 language server 问 aicode.googleapis.com 的 gRPC，CLI 从不显示；`loadCodeAssist` 回的 free-tier 是 Code Assist 档位不是订阅），只能人工指定；空 = 不渲染套餐 |
+| `ANTIGRAVITY_ACCOUNTS` | | 可选，多号 Antigravity 槽位列表，逗号分隔的 `<槽位>:<套餐名>`（如 `ultra:Google AI Ultra,default:Google AI Pro`）。`default` 复用 `/data/.gemini/antigravity-cli`，其余槽位落在 `/data/antigravity/<槽位>/.gemini/antigravity-cli`；对外只发脱敏槽位与套餐名，不读邮箱。未设时沿用单号逻辑 |
 | `ANTIGRAVITY_QUOTA_URL` | | 可选覆盖。默认 `https://daily-cloudcode-pa.googleapis.com/v1internal:retrieveUserQuotaSummary` |
 | `ANTIGRAVITY_CLI_VERSION` | | 可选。配额请求的 User-Agent 写成 `antigravity/cli/<版本>`，服务端按版本放出 Gemini 与 Argon 分组，写得太旧只回 Claude & GPT 一组。默认见 `src/config.ts#config.antigravityCliVersion`，agy 升级后同步 |
 | `ANTIGRAVITY_OAUTH_CLIENT_ID` | | 可选。不填时上报器启动会从镜像里的 `agy` 二进制扫出候选、刷新时逐对试，登录完就够。填了就直接用。**不写进仓库** |
@@ -88,6 +89,7 @@ mkdir -p agents-reporter/data && sudo chown 1000:1000 agents-reporter/data
 docker compose run --rm agents-reporter claude
 docker compose run --rm agents-reporter codex login --device-auth
 docker compose run --rm agents-reporter agy
+docker compose run --rm -e HOME=/data/antigravity/ultra agents-reporter agy   # 第二个 Antigravity 账号（对应 ANTIGRAVITY_ACCOUNTS 里的 ultra 槽位）
 docker compose run --rm agents-reporter agent login   # cursor-agent，见下面
 docker compose run --rm agents-reporter devin auth login --force-manual-token-flow
 ```
@@ -183,7 +185,7 @@ Cursor 的此刻速率。闲着时不单独查，限额那一轮拉用量时顺�
 剩余百分比整个字段不出现，只要重置时刻还在就记 100% 已用（`src/providers/devin.ts#rowFromDevinStatus`）。401 / 403 时这一行带
 `Devin session expired — run \`devin auth login --force-manual-token-flow\` to re-authenticate.`。没登录就不发这一行。
 
-**antigravity。** 登录态在 `/data/.gemini/antigravity-cli/antigravity-oauth-token`。上报器打
+**antigravity。** 单号登录态在 `/data/.gemini/antigravity-cli/antigravity-oauth-token`；配置 `ANTIGRAVITY_ACCOUNTS`（如 `ultra:Google AI Ultra,default:Google AI Pro`）时，`default` 槽位继续读 `/data/.gemini/antigravity-cli`，其余槽位读 `/data/antigravity/<槽位>/.gemini/antigravity-cli`，各号并行刷新与拉取，单号失效只在对应 `accounts[]` 条目标 `limitsError`、不影响另一号。上报器打
 `daily-cloudcode-pa.googleapis.com/v1internal:retrieveUserQuotaSummary`（Antigravity 实际使用的后端端点）。到期前 `src/providers/antigravity.ts#SKEW_MS` 或接口回 401 时向
 `oauth2.googleapis.com/token` 刷新并原子写回。刷新要的 client_id / client_secret 是 `agy` 二进制里的常量，
 token 文件里没有，而且 `agy` 自己每次跑都只在内存里刷、不写回文件 —— 所以光读文件永远是过期的。
