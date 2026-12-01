@@ -117,9 +117,9 @@ export function limitHourRows(limits: ParsedAgentLimits, receivedAt: number): Li
       return row.accounts.flatMap((account) =>
         account.limits.map((limit) => ({
           agent: row.id,
-          key: `${account.id}:${limit.key}`,
+          key: account.id === "default" ? limit.key : `${account.id}:${limit.key}`,
           hourAt,
-          label: limit.label ? `${account.label} · ${limit.label}` : account.label,
+          label: account.id === "default" ? limit.label : (limit.label ? `${account.label} · ${limit.label}` : account.label),
           group: limit.group,
           windowMinutes: limit.windowMinutes,
           usedPercent: limit.usedPercent,

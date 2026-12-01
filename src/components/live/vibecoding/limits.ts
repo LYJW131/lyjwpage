@@ -85,8 +85,9 @@ function pickSlotLimit(limits: VibeCodingLimit[], slot: FeaturedLimitSlot) {
 
 function antigravityWeeklyLimit(limits: VibeCodingLimit[]) {
   return (
-    limits.find((limit) => isNamedLimit(limit, "gemini") && !isSessionWindow(limit)) ??
-    limits.find((limit) => limit.key === "antigravity.primary") ??
+    limits.find((limit) => limit.label?.trim().toLowerCase() === "gemini weekly") ??
+    limits.find((limit) => isNamedLimit(limit, "gemini") && !isNamedLimit(limit, "argon") && !isSessionWindow(limit)) ??
+    limits.find((limit) => limit.key === "antigravity.primary" && !isNamedLimit(limit, "argon")) ??
     null
   );
 }

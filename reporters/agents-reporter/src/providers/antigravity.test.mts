@@ -1,9 +1,13 @@
 import assert from "node:assert/strict";
+import { mkdtemp, rm } from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
 import test from "node:test";
 
 import {
   accountFromAntigravityQuota,
   antigravityHome,
+  fetchAntigravity,
   normalizeAntigravityQuota,
   rowFromAntigravityAccounts,
   rowFromAntigravityFixture,
@@ -153,4 +157,32 @@ test("多账号汇总：单号失败只标该账号错误，顶层保留健康�
   assert.equal(fromFixture.accounts?.length, 2);
   assert.equal(fromFixture.accounts?.[0]?.plan?.label, "Google AI Ultra");
   assert.equal(fromFixture.accounts?.[1]?.limitsError, "expired");
+});
+
+test("fetchAntigravity 显式配置槽位但凭据缺失时上报错误行，非 default 单槽位保留 accounts", async () => {
+  const emptyHome = await mkdtemp(path.join(os.tmpdir(), "agy-empty-"));
+  try {
+    assert.equal(await fetchAntigravity([], emptyHome), null);
+
+    const bothMissing = await fetchAntigravity(
+      [
+        { id: "ultra", planLabel: "Google AI Ultra" },
+        { id: "default", planLabel: "Google AI Pro" },
+      ],
+      emptyHome,
+    );
+    assert.ok(bothMissing);
+    assert.equal(bothMissing.accounts?.length, 2);
+    assert.match(bothMissing.limitsError ?? "", /not signed in/);
+    assert.equal(bothMissing.accounts?.[0]?.limitsError, "Antigravity account not signed in");
+    assert.equal(bothMissing.accounts?.[1]?.limitsError, "Antigravity account not signed in");
+
+    const singleNamed = await fetchAntigravity([{ id: "ultra", planLabel: "Google AI Ultra" }], emptyHome);
+    assert.ok(singleNamed);
+    assert.equal(singleNamed.accounts?.length, 1);
+    assert.equal(singleNamed.accounts?.[0]?.id, "ultra");
+    assert.equal(singleNamed.accounts?.[0]?.limitsError, "Antigravity account not signed in");
+  } finally {
+    await rm(emptyHome, { recursive: true, force: true });
+  }
 });

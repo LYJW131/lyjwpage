@@ -18,10 +18,11 @@ import type { VibeCodingLimit } from "@shared/types";
 
 const EXPAND_BEFORE_LINK = new Set(["codex", "cursor"]);
 
-function useCompactMeter(limit: VibeCodingLimit | null) {
+function useCompactMeter(selectLimit: (now: number) => VibeCodingLimit | null) {
   const mountedAt = useMountedAt();
   const [ticked, setTicked] = useState(0);
   const now = ticked || mountedAt;
+  const limit = selectLimit(now);
   const usedPercentValue = limit?.usedPercent ?? null;
   const resetsAt = limit?.resetsAt ?? null;
   useEffect(() => {
@@ -48,7 +49,7 @@ function useCompactMeter(limit: VibeCodingLimit | null) {
   const reset = now ? formatCompactReset(resetsAt, now) : null;
   const pace = limit ? limitPace(limit, now) : null;
   const overPace = pace != null && usedPercent != null && usedPercent / 100 > pace;
-  return { now, usedPercent, color, reset, pace, overPace };
+  return { now, limit, usedPercent, color, reset, pace, overPace };
 }
 
 function CompactResetReadout({ reset }: { reset: ReturnType<typeof formatCompactReset> }) {
@@ -102,9 +103,9 @@ function CompactAccountRow({
   limitsStale: boolean;
   usageUrl: string | null;
 }) {
-  const mountedAt = useMountedAt();
-  const limit = limitsStale ? null : compactLimitFor(agentId, account.limits, mountedAt);
-  const { usedPercent, color, reset, pace, overPace } = useCompactMeter(limit);
+  const { limit, usedPercent, color, reset, pace, overPace } = useCompactMeter((now) =>
+    limitsStale ? null : compactLimitFor(agentId, account.limits, now),
+  );
   const [expanded, setExpanded] = useState(false);
   const expandable = !limitsStale && account.limits.length > 0;
   const open = expandable && expanded;
@@ -187,9 +188,9 @@ function CompactAgentRow({
   clocks: FirstFrameClocks;
 }) {
   const limitsStale = useStale(row.limitsAt, AGENT_LIMITS_STALE_MS, clocks.limits);
-  const mountedAt = useMountedAt();
-  const limit = limitsStale ? null : compactLimit(row, mountedAt);
-  const { usedPercent, color, reset, pace, overPace } = useCompactMeter(limit);
+  const { usedPercent, color, reset, pace, overPace } = useCompactMeter((now) =>
+    limitsStale ? null : compactLimit(row, now),
+  );
   const { active, sources } = useAgentActive(row, macDeclaredOffline, clocks);
   const usageUrl = agentUsageUrl(row.id);
   const [expanded, setExpanded] = useState(false);

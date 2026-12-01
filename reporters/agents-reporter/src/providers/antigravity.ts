@@ -334,23 +334,22 @@ export async function fetchAntigravity(
   if (accounts.length === 0) {
     return fetchSingleAntigravity(baseHome, config.antigravityPlanLabel);
   }
-  if (accounts.length === 1) {
-    const only = accounts[0]!;
-    return fetchSingleAntigravity(
-      antigravityHome(only.id, baseHome),
-      only.planLabel || config.antigravityPlanLabel,
-    );
-  }
   const results = await Promise.all(
     accounts.map(async (account) => {
       const home = antigravityHome(account.id, baseHome);
-      const row = await fetchSingleAntigravity(home, account.planLabel);
-      return { account, row };
+      const planLabel = account.planLabel || (accounts.length === 1 ? config.antigravityPlanLabel : "");
+      const row = await fetchSingleAntigravity(home, planLabel);
+      return { account, planLabel, row };
     }),
   );
-  if (results.every((item) => item.row == null)) return null;
-  const resolved: AgentAccountLimits[] = results.map(({ account, row }) => {
-    const fallbackPlan = account.planLabel ? { tier: account.planLabel, label: account.planLabel } : null;
+  if (results.length === 1 && results[0]!.account.id === "default") {
+    const only = results[0]!;
+    if (only.row) return only.row;
+    const plan = only.planLabel ? { tier: only.planLabel, label: only.planLabel } : null;
+    return { id: "antigravity", plan, limits: [], limitsError: "Antigravity account not signed in" };
+  }
+  const resolved: AgentAccountLimits[] = results.map(({ account, planLabel, row }) => {
+    const fallbackPlan = planLabel ? { tier: planLabel, label: planLabel } : null;
     if (!row) {
       return {
         id: account.id,
