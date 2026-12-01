@@ -1,7 +1,9 @@
 
 import { object } from "./json.ts";
 import type { VibeCodingLimit, VibeCodingPlan } from "./types.ts";
-import type { ParsedAgentLimits } from "./agent-limits-parse.ts";
+import type { AgentAccountLimits, ParsedAgentLimits } from "./agent-limits-parse.ts";
+
+export type { AgentAccountLimits };
 
 export type AgentLimitsRow = {
   plan: VibeCodingPlan | null;
@@ -9,6 +11,7 @@ export type AgentLimitsRow = {
   limitsError: string | null;
   // 源：shared/agent-limits-parse.ts#ParsedAgentLimitsRow
   authRefreshExpiresAt?: number;
+  accounts?: AgentAccountLimits[];
   updatedAt: number;
 };
 
@@ -109,6 +112,7 @@ export function mergeAgentLimits(
       limits: row.limits,
       limitsError: row.limitsError,
       ...(row.authRefreshExpiresAt != null && { authRefreshExpiresAt: row.authRefreshExpiresAt }),
+      ...(row.accounts?.length && { accounts: row.accounts }),
       updatedAt: receivedAt,
     };
   }
@@ -116,7 +120,15 @@ export function mergeAgentLimits(
 }
 
 export function agentLimitsLayoutKey(payload: AgentLimitsPayload | null): string {
-  return JSON.stringify(Object.keys(payload?.agents ?? {}).sort());
+  const agents = payload?.agents ?? {};
+  return JSON.stringify(
+    Object.keys(agents)
+      .sort()
+      .map((id) => {
+        const count = agents[id]?.accounts?.length ?? 0;
+        return count > 1 ? `${id}:${count}` : id;
+      }),
+  );
 }
 
 export type AgentLimitFields = {
@@ -124,6 +136,7 @@ export type AgentLimitFields = {
   limits: VibeCodingLimit[];
   limitsError: string | null;
   authRefreshExpiresAt: number | null;
+  accounts: AgentAccountLimits[];
   limitsAt: number | null;
 };
 
@@ -132,6 +145,7 @@ const NO_LIMITS: AgentLimitFields = {
   limits: [],
   limitsError: null,
   authRefreshExpiresAt: null,
+  accounts: [],
   limitsAt: null,
 };
 
@@ -143,6 +157,7 @@ export function agentLimitsOf(stored: AgentLimitsPayload | null, id: string): Ag
     limits: row.limits,
     limitsError: row.limitsError,
     authRefreshExpiresAt: row.authRefreshExpiresAt ?? null,
+    accounts: row.accounts ?? [],
     limitsAt: row.updatedAt,
   };
 }

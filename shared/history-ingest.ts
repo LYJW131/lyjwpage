@@ -112,18 +112,36 @@ export type LimitHourRow = {
 
 export function limitHourRows(limits: ParsedAgentLimits, receivedAt: number): LimitHourRow[] {
   const hourAt = Math.floor(receivedAt / HOUR_MS) * HOUR_MS;
-  return limits.agents.flatMap((row) => row.limits.map((limit) => ({
-    agent: row.id,
-    key: limit.key,
-    hourAt,
-    label: limit.label,
-    group: limit.group,
-    windowMinutes: limit.windowMinutes,
-    usedPercent: limit.usedPercent,
-    resetsAt: limit.resetsAt,
-    plan: row.plan?.tier ?? null,
-    receivedAt,
-  })));
+  return limits.agents.flatMap((row) => {
+    if (row.accounts?.length) {
+      return row.accounts.flatMap((account) =>
+        account.limits.map((limit) => ({
+          agent: row.id,
+          key: `${account.id}:${limit.key}`,
+          hourAt,
+          label: limit.label ? `${account.label} · ${limit.label}` : account.label,
+          group: limit.group,
+          windowMinutes: limit.windowMinutes,
+          usedPercent: limit.usedPercent,
+          resetsAt: limit.resetsAt,
+          plan: account.plan?.tier ?? null,
+          receivedAt,
+        })),
+      );
+    }
+    return row.limits.map((limit) => ({
+      agent: row.id,
+      key: limit.key,
+      hourAt,
+      label: limit.label,
+      group: limit.group,
+      windowMinutes: limit.windowMinutes,
+      usedPercent: limit.usedPercent,
+      resetsAt: limit.resetsAt,
+      plan: row.plan?.tier ?? null,
+      receivedAt,
+    }));
+  });
 }
 
 export function limitStatements(db: HistoryDb, rows: readonly LimitHourRow[]): HistoryStatement[] {

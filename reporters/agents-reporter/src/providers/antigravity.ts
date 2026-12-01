@@ -1,10 +1,10 @@
 import { chmod, mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import path from "node:path";
 
-import { config } from "../config.js";
+import { config, type AntigravityAccountConfig } from "../config.js";
 import { info } from "../log.js";
 import { scanOAuthClientCandidates, type OAuthClient } from "./antigravity-oauth-client.js";
-import type { AgentLimit, AgentRow } from "../site.js";
+import type { AgentAccountLimits, AgentLimit, AgentRow } from "../site.js";
 import { object, rowFromWindows, text, unixSeconds } from "../windows.js";
 
 const QUOTA_URL = config.antigravityQuotaUrl;
@@ -91,6 +91,62 @@ export function rowFromAntigravityQuota(body: unknown, planLabel = config.antigr
   const unread = unreadGroups(body);
   if (row.limitsError == null && unread.length > 0) row.limitsError = `Antigravity 有分组没读出窗口：${unread.join("; ")}`;
   return row;
+}
+
+export function accountFromAntigravityQuota(
+  id: string,
+  body: unknown,
+  planLabel = "",
+): AgentAccountLimits {
+  const row = rowFromAntigravityQuota(body, planLabel);
+  return {
+    id,
+    label: row.plan?.label ?? id,
+    plan: row.plan,
+    limits: row.limits,
+    limitsError: row.limitsError,
+  };
+}
+
+export function rowFromAntigravityAccounts(accounts: AgentAccountLimits[]): AgentRow {
+  const healthy = accounts.find((account) => account.limits.length > 0 && account.limitsError == null);
+  const primary = healthy ?? accounts.find((account) => account.limits.length > 0) ?? accounts[0];
+  const allErrors = accounts.every((account) => account.limits.length === 0 && account.limitsError != null)
+    ? accounts.map((account) => `${account.label}: ${account.limitsError}`).join("; ")
+    : null;
+  return {
+    id: "antigravity",
+    plan: primary?.plan ?? null,
+    limits: primary?.limits ?? [],
+    limitsError: allErrors,
+    accounts,
+  };
+}
+
+export function rowFromAntigravityFixture(body: unknown): AgentRow {
+  const rec = asRecord(body);
+  if (Array.isArray(rec?.accounts)) {
+    const accounts: AgentAccountLimits[] = [];
+    for (const entry of rec.accounts) {
+      const item = asRecord(entry);
+      const id = text(item?.id);
+      if (!item || !id) continue;
+      const planLabel = text(item.planLabel) ?? "";
+      const plan = planLabel ? { tier: planLabel, label: planLabel } : null;
+      const err = text(item.limitsError);
+      if (err) {
+        accounts.push({ id, label: plan?.label ?? id, plan, limits: [], limitsError: err });
+      } else {
+        accounts.push(accountFromAntigravityQuota(id, item.body, planLabel));
+      }
+    }
+    if (accounts.length > 0) return rowFromAntigravityAccounts(accounts);
+  }
+  return rowFromAntigravityQuota(body);
+}
+
+export function antigravityHome(slot: string, baseHome = config.home): string {
+  return slot === "default" ? baseHome : path.join(baseHome, "antigravity", slot);
 }
 
 type TokenFile = {
@@ -227,45 +283,90 @@ async function retrieveQuota(accessToken: string): Promise<{ status: number; bod
   return { status: res.status, body };
 }
 
-export async function fetchAntigravity(): Promise<AgentRow | null> {
-  const file = await readTokenFile();
+async function fetchSingleAntigravity(home: string, planLabel: string): Promise<AgentRow | null> {
+  const file = await readTokenFile(home);
   if (!file?.token) return null;
+  const plan = planLabel ? { tier: planLabel, label: planLabel } : null;
   let accessToken = text(file.token.access_token);
   const expired = accessExpired(file.token.expiry);
 
   const canRefresh = await refreshConfigured();
   if (expired && !canRefresh) {
-    return { id: "antigravity", plan: null, limits: [], limitsError: EXPIRED_MESSAGE };
+    return { id: "antigravity", plan, limits: [], limitsError: EXPIRED_MESSAGE };
   }
 
   try {
     if (expired && canRefresh) {
-      accessToken = await refreshAntigravityToken(file);
+      accessToken = await refreshAntigravityToken(file, home);
     }
     if (!accessToken) {
-      return { id: "antigravity", plan: null, limits: [], limitsError: EXPIRED_MESSAGE };
+      return { id: "antigravity", plan, limits: [], limitsError: EXPIRED_MESSAGE };
     }
 
     let result = await retrieveQuota(accessToken);
     if (result.status === 401 && canRefresh) {
-      const latest = (await readTokenFile()) ?? file;
-      accessToken = await refreshAntigravityToken(latest);
+      const latest = (await readTokenFile(home)) ?? file;
+      accessToken = await refreshAntigravityToken(latest, home);
       result = await retrieveQuota(accessToken);
     }
     if (result.status === 401 || result.status === 403) {
-      return { id: "antigravity", plan: null, limits: [], limitsError: EXPIRED_MESSAGE };
+      return { id: "antigravity", plan, limits: [], limitsError: EXPIRED_MESSAGE };
     }
     if (result.status !== 200) {
       return {
         id: "antigravity",
-        plan: null,
+        plan,
         limits: [],
         limitsError: `Antigravity quota HTTP ${result.status}`,
       };
     }
-    return rowFromAntigravityQuota(result.body);
+    return rowFromAntigravityQuota(result.body, planLabel);
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
-    return { id: "antigravity", plan: null, limits: [], limitsError: message };
+    return { id: "antigravity", plan, limits: [], limitsError: message };
   }
+}
+
+export async function fetchAntigravity(
+  accounts: readonly AntigravityAccountConfig[] = config.antigravityAccounts,
+  baseHome = config.home,
+): Promise<AgentRow | null> {
+  if (accounts.length === 0) {
+    return fetchSingleAntigravity(baseHome, config.antigravityPlanLabel);
+  }
+  if (accounts.length === 1) {
+    const only = accounts[0]!;
+    return fetchSingleAntigravity(
+      antigravityHome(only.id, baseHome),
+      only.planLabel || config.antigravityPlanLabel,
+    );
+  }
+  const results = await Promise.all(
+    accounts.map(async (account) => {
+      const home = antigravityHome(account.id, baseHome);
+      const row = await fetchSingleAntigravity(home, account.planLabel);
+      return { account, row };
+    }),
+  );
+  if (results.every((item) => item.row == null)) return null;
+  const resolved: AgentAccountLimits[] = results.map(({ account, row }) => {
+    const fallbackPlan = account.planLabel ? { tier: account.planLabel, label: account.planLabel } : null;
+    if (!row) {
+      return {
+        id: account.id,
+        label: fallbackPlan?.label ?? account.id,
+        plan: fallbackPlan,
+        limits: [],
+        limitsError: "Antigravity account not signed in",
+      };
+    }
+    return {
+      id: account.id,
+      label: row.plan?.label ?? fallbackPlan?.label ?? account.id,
+      plan: row.plan ?? fallbackPlan,
+      limits: row.limits,
+      limitsError: row.limitsError,
+    };
+  });
+  return rowFromAntigravityAccounts(resolved);
 }

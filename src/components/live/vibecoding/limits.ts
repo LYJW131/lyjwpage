@@ -49,7 +49,7 @@ function isNamedLimit(limit: VibeCodingLimit, name: string) {
 
 function isSparkWindow(limit: VibeCodingLimit) {
   return (
-    limit.key.endsWith(".tertiary") ||
+    limit.key === "codex.tertiary" ||
     isNamedLimit(limit, "spark") ||
     isNamedLimit(limit, "bengalfox")
   );
@@ -83,8 +83,38 @@ function pickSlotLimit(limits: VibeCodingLimit[], slot: FeaturedLimitSlot) {
   return matched.find((limit) => limit.key.endsWith(".primary")) ?? matched[0] ?? null;
 }
 
-export function compactLimit(row: Pick<CodingAgentRow, "limits">, now: number) {
-  return busiestLimit(row.limits, now);
+function antigravityWeeklyLimit(limits: VibeCodingLimit[]) {
+  return (
+    limits.find((limit) => isNamedLimit(limit, "gemini") && !isSessionWindow(limit)) ??
+    limits.find((limit) => limit.key === "antigravity.primary") ??
+    null
+  );
+}
+
+export function compactLimitFor(id: string, limits: VibeCodingLimit[], now: number) {
+  if (id === "antigravity") {
+    return antigravityWeeklyLimit(limits) ?? busiestLimit(limits, now);
+  }
+  return busiestLimit(limits, now);
+}
+
+export function compactLimit(row: Pick<CodingAgentRow, "id" | "limits">, now: number) {
+  return compactLimitFor(row.id, row.limits, now);
+}
+
+const PINNED_COMPACT_ORDER: Readonly<Record<string, number>> = {
+  antigravity: 0,
+};
+
+export function sortCompactAgents<T extends Pick<CodingAgentRow, "id" | "limits">>(rows: readonly T[]): T[] {
+  return [...rows].sort((left, right) => {
+    const leftPin = Object.hasOwn(PINNED_COMPACT_ORDER, left.id) ? PINNED_COMPACT_ORDER[left.id]! : Infinity;
+    const rightPin = Object.hasOwn(PINNED_COMPACT_ORDER, right.id) ? PINNED_COMPACT_ORDER[right.id]! : Infinity;
+    if (leftPin !== rightPin) return leftPin - rightPin;
+    const leftUsed = compactLimit(left, 0)?.usedPercent ?? -1;
+    const rightUsed = compactLimit(right, 0)?.usedPercent ?? -1;
+    return rightUsed - leftUsed;
+  });
 }
 
 type FeaturedLimitRow =

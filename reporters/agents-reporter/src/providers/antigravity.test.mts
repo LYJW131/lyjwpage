@@ -1,7 +1,15 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { normalizeAntigravityQuota, rowFromAntigravityQuota } from "../../dist/providers/antigravity.js";
+import {
+  accountFromAntigravityQuota,
+  antigravityHome,
+  normalizeAntigravityQuota,
+  rowFromAntigravityAccounts,
+  rowFromAntigravityFixture,
+  rowFromAntigravityQuota,
+} from "../../dist/providers/antigravity.js";
+import { parseAntigravityAccounts } from "../../dist/config.js";
 
 const quota = {
   groups: [
@@ -98,4 +106,51 @@ test("读不出窗口的分组写进 limitsError，带字段名方便定位", ()
   });
   assert.equal(row.limits.length, 4);
   assert.match(row.limitsError ?? "", /Gemini 4 Argon \[displayName,models\]/);
+});
+
+test("parseAntigravityAccounts 解析多账号槽位与套餐名，拒绝非法或重复槽位", () => {
+  assert.deepEqual(parseAntigravityAccounts("ultra:Google AI Ultra, default:Google AI Pro"), [
+    { id: "ultra", planLabel: "Google AI Ultra" },
+    { id: "default", planLabel: "Google AI Pro" },
+  ]);
+  assert.deepEqual(parseAntigravityAccounts(""), []);
+  assert.throws(() => parseAntigravityAccounts("../bad:Plan"), /非法槽位名/);
+  assert.throws(() => parseAntigravityAccounts("ultra:A,ultra:B"), /槽位名重复/);
+  assert.equal(antigravityHome("default", "/data"), "/data");
+  assert.equal(antigravityHome("ultra", "/data"), "/data/antigravity/ultra");
+});
+
+test("多账号汇总：单号失败只标该账号错误，顶层保留健康账号兼容视图；全失败才标顶层错误", () => {
+  const ultra = accountFromAntigravityQuota("ultra", quota, "Google AI Ultra");
+  const failedPro = {
+    id: "default",
+    label: "Google AI Pro",
+    plan: { tier: "Google AI Pro", label: "Google AI Pro" },
+    limits: [],
+    limitsError: "Antigravity token expired",
+  };
+  const partial = rowFromAntigravityAccounts([ultra, failedPro]);
+  assert.equal(partial.id, "antigravity");
+  assert.equal(partial.limitsError, null);
+  assert.equal(partial.plan?.label, "Google AI Ultra");
+  assert.equal(partial.limits.length, 4);
+  assert.equal(partial.accounts?.length, 2);
+  assert.equal(partial.accounts?.[1]?.limitsError, "Antigravity token expired");
+
+  const bothFailed = rowFromAntigravityAccounts([
+    { ...failedPro, id: "ultra", label: "Google AI Ultra" },
+    failedPro,
+  ]);
+  assert.match(bothFailed.limitsError ?? "", /Google AI Ultra.*Google AI Pro/);
+  assert.equal(bothFailed.limits.length, 0);
+
+  const fromFixture = rowFromAntigravityFixture({
+    accounts: [
+      { id: "ultra", planLabel: "Google AI Ultra", body: quota },
+      { id: "default", planLabel: "Google AI Pro", limitsError: "expired" },
+    ],
+  });
+  assert.equal(fromFixture.accounts?.length, 2);
+  assert.equal(fromFixture.accounts?.[0]?.plan?.label, "Google AI Ultra");
+  assert.equal(fromFixture.accounts?.[1]?.limitsError, "expired");
 });

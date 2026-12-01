@@ -53,3 +53,51 @@ test("agents 入口：没有 id、id 重复、一行都没有，整封不收", (
   );
   assert.equal(normalizeAgentLimits({ collectedAt: "x" }), null);
 });
+
+test("agents 入口：同一厂商带多账号 accounts 时保留脱敏账号列表，跳过缺 id 或重复 id", () => {
+  const parsed = normalizeAgentLimits({
+    collectedAt: "2026-12-02T00:00:00.000Z",
+    agents: [
+      {
+        id: "antigravity",
+        plan: { tier: "Google AI Ultra", label: "Google AI Ultra" },
+        limits: [{ key: "antigravity.primary", label: "Gemini Weekly", usedPercent: 39, windowMinutes: 10_080, resetsAt: 1_800_000_000 }],
+        limitsError: null,
+        accounts: [
+          {
+            id: "ultra",
+            label: "Google AI Ultra",
+            plan: { tier: "Google AI Ultra", label: "Google AI Ultra" },
+            limits: [{ key: "antigravity.primary", label: "Gemini Weekly", usedPercent: 39, windowMinutes: 10_080, resetsAt: 1_800_000_000 }],
+            limitsError: null,
+          },
+          {
+            id: "pro",
+            plan: { tier: "Google AI Pro", label: "Google AI Pro" },
+            limits: [],
+            limitsError: "Antigravity token expired",
+          },
+          { id: "pro", label: "duplicate", limits: [] },
+          { label: "missing id", limits: [] },
+        ],
+      },
+    ],
+  });
+  assert.ok(parsed);
+  assert.deepEqual(parsed.agents[0]?.accounts, [
+    {
+      id: "ultra",
+      label: "Google AI Ultra",
+      plan: { tier: "Google AI Ultra", label: "Google AI Ultra" },
+      limits: [{ key: "antigravity.primary", label: "Gemini Weekly", group: null, windowMinutes: 10_080, usedPercent: 39, resetsAt: 1_800_000_000 }],
+      limitsError: null,
+    },
+    {
+      id: "pro",
+      label: "Google AI Pro",
+      plan: { tier: "Google AI Pro", label: "Google AI Pro" },
+      limits: [],
+      limitsError: "Antigravity token expired",
+    },
+  ]);
+});
