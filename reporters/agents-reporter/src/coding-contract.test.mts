@@ -269,21 +269,27 @@ test("Antigravity 多账号限额行过站点 /api/ingest/agents 校验并保留
         id: "ultra",
         planLabel: "Google AI Ultra",
         body: {
-          groups: [
-            {
-              displayName: "Gemini Models",
-              buckets: [
-                { window: "weekly", resetTime: "2026-12-08T06:34:44Z", remainingFraction: 0.61 },
-                { window: "5h", resetTime: "2026-12-02T03:52:11Z", remainingFraction: 0.94 },
+          status: "SUCCESS",
+          command: {
+            name: "usage",
+            data: {
+              groups: [
+                {
+                  name: "Gemini Models",
+                  buckets: [
+                    { window: "weekly", reset_time: "2026-12-08T06:34:44Z", remaining_fraction: 0.61 },
+                    { window: "5h", reset_time: "2026-12-02T03:52:11Z", remaining_fraction: 0.94 },
+                  ],
+                },
               ],
             },
-          ],
+          },
         },
       },
       {
         id: "default",
         planLabel: "Google AI Pro",
-        limitsError: "Antigravity token expired",
+        limitsError: "Antigravity session expired",
       },
     ],
   });
@@ -300,5 +306,5 @@ test("Antigravity 多账号限额行过站点 /api/ingest/agents 校验并保留
   assert.equal(parsed?.accounts?.[0]?.id, "ultra");
   assert.equal(parsed?.accounts?.[0]?.plan?.label, "Google AI Ultra");
   assert.equal(parsed?.accounts?.[1]?.id, "default");
-  assert.equal(parsed?.accounts?.[1]?.limitsError, "Antigravity token expired");
+  assert.equal(parsed?.accounts?.[1]?.limitsError, "Antigravity session expired");
 });

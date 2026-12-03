@@ -35,9 +35,9 @@ RUN set -eu; \
   tar --strip-components=1 -xzf /tmp/cursor.tgz -C "$D"; rm -f /tmp/cursor.tgz; \
   chmod -R a+rX /opt/cursor-agent; \
   ln -sf "$D/cursor-agent" /usr/local/bin/agent; ln -sf /usr/local/bin/agent /usr/local/bin/cursor-agent
-ARG AGY_VERSION=1.4.5-4952523841339392
-ARG AGY_SHA512_AMD64=fd30e8d256e28c4a6d0f5fddaa0f74b47c8c5a8e9fa2285cb03f85093e90eca0406f1c2fa57a0386bb820e21ed427e27c2315a01453dfda401c2223b2639ab30
-ARG AGY_SHA512_ARM64=cf60004b48015a2737dcb56ce11227fef3a722f2e9329c13318e290951e350c395118bd8680c1042b2fdee9d2ead05fb84bb2596fa2d0012a44bc068655d34eb
+ARG AGY_VERSION=1.5.22-5241614164164608
+ARG AGY_SHA512_AMD64=eeaee801572073a8fa8c1b9faaac62fd2d7e9b76e8b9bd27d5f14707cfa5c64ee8661e08e57ebba8a25efe0714c5fe9d029a29e0412c352eb6714c9699d1fb35
+ARG AGY_SHA512_ARM64=c42f8dbf045f4041634155bcc42ad8297cbe34bf6c3e08da87cb31d9b857556496dc6bb06c57ada81e6010457c750008bacd7a4d6d599b3c951870681a857f2b
 RUN set -eu; \
   case "$(uname -m)" in \
     x86_64) U=linux-x64/cli_linux_x64.tar.gz; H=$AGY_SHA512_AMD64 ;; \

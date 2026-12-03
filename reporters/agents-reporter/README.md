@@ -61,13 +61,9 @@ Cursor 用量不按家分档：有哪家到期才有这一轮，每轮都顺带�
 | `AGENT_IDS` | | 逗号分隔，默认集合见 `src/config.ts#agentIds` |
 | `CODEX_HOME` | | Codex 凭据目录，默认 `$HOME/.codex` |
 | `CURSOR_AUTH_TOKEN` | | 直接注入 Cursor JWT。没有就读 `$XDG_CONFIG_HOME/cursor/auth.json`（默认 `/data/.config/cursor/auth.json`） |
-| `ANTIGRAVITY_PLAN_LABEL` | | 单号 Antigravity 的订阅名，如 `Google AI Pro`。配额接口不带订阅（IDE 里那句来自 Windsurf 那套 language server 问 aicode.googleapis.com 的 gRPC，CLI 从不显示；`loadCodeAssist` 回的 free-tier 是 Code Assist 档位不是订阅），只能人工指定；空 = 不渲染套餐 |
+| `ANTIGRAVITY_PLAN_LABEL` | | 单号 Antigravity 的订阅名，如 `Google AI Pro`。`agy usage --json` 不带订阅名，只能人工指定；空 = 不渲染套餐 |
 | `ANTIGRAVITY_ACCOUNTS` | | 可选，多号 Antigravity 槽位列表，逗号分隔的 `<槽位>:<套餐名>`（如 `ultra:Google AI Ultra,default:Google AI Pro`）。`default` 复用 `/data/.gemini/antigravity-cli`，其余槽位落在 `/data/antigravity/<槽位>/.gemini/antigravity-cli`；对外只发脱敏槽位与套餐名，不读邮箱。未设时沿用单号逻辑 |
-| `ANTIGRAVITY_QUOTA_URL` | | 可选覆盖。默认 `https://daily-cloudcode-pa.googleapis.com/v1internal:retrieveUserQuotaSummary` |
-| `ANTIGRAVITY_CLI_VERSION` | | 可选。配额请求的 User-Agent 写成 `antigravity/cli/<版本>`，服务端按版本放出 Gemini 与 Argon 分组，写得太旧只回 Claude & GPT 一组。默认见 `src/config.ts#config.antigravityCliVersion`，agy 升级后同步 |
-| `ANTIGRAVITY_OAUTH_CLIENT_ID` | | 可选。不填时上报器启动会从镜像里的 `agy` 二进制扫出候选、刷新时逐对试，登录完就够。填了就直接用。**不写进仓库** |
-| `ANTIGRAVITY_OAUTH_CLIENT_SECRET` | | 同上 |
-| `AGY_BIN` | | 扫 OAuth 常量用的 `agy` 路径，默认 `agy`（镜像里在 `/usr/local/bin`） |
+| `AGY_BIN` | | 查 Antigravity 限额用的 `agy` 路径，默认 `agy`（镜像里在 `/usr/local/bin`） |
 | `DEVIN_BIN` | | 读 Devin CLI 版本号用的 `devin` 路径，默认 `devin`（镜像里在 `/usr/local/bin`）；读不到就带 `0.0.0` |
 | `DRY_RUN` | | `1` 时不 POST，把请求体 JSON 打到 stdout 然后退出 |
 | `LIMITS_FIXTURE` | | `{ "<id>": <该家原始 HTTP 响应体> }`。仅替换限额取数并跳过 Cursor 用量 |
@@ -111,7 +107,7 @@ Codex 的 token 由上报器自己刷新，写回 `/data/.codex/auth.json`。
 
 ## cursor / devin / antigravity
 
-各家 CLI 装进镜像：用于登录，Claude 与 `agy` 安装包还提供 OAuth 配置，`devin` 提供版本号。限额运行时直打接口。
+各家 CLI 装进镜像：用于登录，Claude 安装包还提供 OAuth 配置，`devin` 提供版本号，`agy` 在运行时通过 `agy usage --json` 查限额；其余各家限额运行时直打接口。
 CLI 各占一层、排在源码之前，版本固定在 Dockerfile 的 `ARG`（`CLAUDE_CODE_VERSION`、`CODEX_VERSION`、
 `CURSOR_AGENT_VERSION`、`AGY_VERSION`、`DEVIN_VERSION`），两个基础镜像按摘要固定；只改源码时 CLI 层全部命中缓存，CLI 不会自己变新。
 cursor、`agy`、`devin` 下载版本化地址后核对 Dockerfile 里写死的散列（`*_SHA256_*` / `AGY_SHA512_*`，各带 x86_64 与 aarch64），
@@ -121,7 +117,7 @@ cursor、`agy`、`devin` 下载版本化地址后核对 Dockerfile 里写死的�
 重算两种架构的散列并一起改。已知入口：npm 用 `npm view <包> dist-tags`；cursor 版本取自 `https://cursor.com/install` 脚本里的 `DOWNLOAD_URL`
 （下载包 `https://downloads.cursor.com/lab/<版本>/linux/<x64|arm64>/agent-cli-package.tar.gz`）；`agy` 取自
 `https://antigravity-cli-auto-updater-974169037036.us-central1.run.app/manifests/linux_<amd64|arm64>.json` 的 `url`（版本是 URL 里的
-`<版本>-<构建号>` 段，同时同步 `ANTIGRAVITY_CLI_VERSION` 默认值）；`devin` 取自 `https://static.devin.ai/cli/current/manifest.json`。
+`<版本>-<构建号>` 段）；`devin` 取自 `https://static.devin.ai/cli/current/manifest.json`。
 这些清单只用来找版本，散列要自己下载算出再提交，不照抄清单。基础镜像摘要用 `docker buildx imagetools inspect node:24-alpine`
 （`node:24-bookworm-slim` 同理）取。
 
@@ -185,32 +181,26 @@ Cursor 的此刻速率。闲着时不单独查，限额那一轮拉用量时顺�
 剩余百分比整个字段不出现，只要重置时刻还在就记 100% 已用（`src/providers/devin.ts#rowFromDevinStatus`）。401 / 403 时这一行带
 `Devin session expired — run \`devin auth login --force-manual-token-flow\` to re-authenticate.`。没登录就不发这一行。
 
-**antigravity。** 单号登录态在 `/data/.gemini/antigravity-cli/antigravity-oauth-token`；配置 `ANTIGRAVITY_ACCOUNTS`（如 `ultra:Google AI Ultra,default:Google AI Pro`）时，`default` 槽位继续读 `/data/.gemini/antigravity-cli`，其余槽位读 `/data/antigravity/<槽位>/.gemini/antigravity-cli`，各号并行刷新与拉取，单号失效只在对应 `accounts[]` 条目标 `limitsError`、不影响另一号。上报器打
-`daily-cloudcode-pa.googleapis.com/v1internal:retrieveUserQuotaSummary`（Antigravity 实际使用的后端端点）。到期前 `src/providers/antigravity.ts#SKEW_MS` 或接口回 401 时向
-`oauth2.googleapis.com/token` 刷新并原子写回。刷新要的 client_id / client_secret 是 `agy` 二进制里的常量，
-token 文件里没有，而且 `agy` 自己每次跑都只在内存里刷、不写回文件 —— 所以光读文件永远是过期的。
-镜像里本来就装着 `agy`，上报器启动时把它扫一遍捞出候选（各两个，IDE 一套 CLI 一套，分不清谁配谁），
-刷新时逐对试，错的那对 Google 回 401 invalid_client，试对了记在内存里。**登录完 `agy` 就够了，
-不用手抄任何常量**；要跳过扫描就填 `ANTIGRAVITY_OAUTH_CLIENT_ID` / `SECRET`，仍然不进仓库。
+**antigravity。** 单号登录态在 `/data/.gemini/antigravity-cli/antigravity-oauth-token`；配置 `ANTIGRAVITY_ACCOUNTS`（如 `ultra:Google AI Ultra,default:Google AI Pro`）时，`default` 槽位继续读 `/data/.gemini/antigravity-cli`，其余槽位读 `/data/antigravity/<槽位>/.gemini/antigravity-cli`，各号并行拉取，单号失效只在对应 `accounts[]` 条目标 `limitsError`、不影响另一号。上报器先核对对应槽位的凭据文件是否存在，存在时按槽位设置 `HOME` 直接调用官方 `agy usage --json`（`src/providers/antigravity.ts#runAgyUsage`），由官方 CLI 自行完成鉴权、OAuth 续期与写回，读取 `command.data.groups` 里的各模型分组与窗口；未开启窗口返回的 `1970-01-01T00:00:00Z` 记作 `resetsAt: null`。
 
 cursor-agent（自带一个 node）和 agy 都是 glibc 二进制，alpine 加 `gcompat` 实测跑不起来（缺 `fcntl64` /
 `__open`），所以运行段是 `node:24-bookworm-slim`。agy 不走它的安装脚本（脚本按 libc 选清单，musl 那份不存在），
-Dockerfile 按固定版本的 `linux_<arch>` 包自己下载、校验 sha512。下载或散列校验失败时 build 直接失败，不再跳过那一家。
+Dockerfile 按固定版本的 `linux_<arch>` 包自己下载、校验 sha512。下载或散列校验失败时 build 直接失败，不跳过那一家。
 
 ## DRY_RUN
 
 不 POST，把即将发给站点的请求体打到 stdout：限额行对照 `/api/status/limits`，`codingUsage` / `codingActivity` /
 `codingTokenBuckets` 对照站点的 `shared/coding-usage.ts`。
 
-用一份假的各家 HTTP 响应（不碰本机凭据）：
+用一份假的各家响应（不碰本机凭据）：
 
 ```bash
 DRY_RUN=1 LIMITS_FIXTURE=./fixture.json HOME=/tmp/empty \
   node dist/index.js
 ```
 
-`LIMITS_FIXTURE` 的形状是 `{ "<id>": <该家原始 HTTP 响应体> }`：claude 是 `/api/oauth/usage`，
-codex 是 `wham/usage`，antigravity 是 `retrieveUserQuotaSummary`，devin 是 `GetUserStatus`，
+`LIMITS_FIXTURE` 的形状是 `{ "<id>": <该家原始响应体> }`：claude 是 `/api/oauth/usage`，
+codex 是 `wham/usage`，antigravity 是 `agy usage --json` 输出（或其 `command.data`），devin 是 `GetUserStatus`，
 cursor 是 `{ period, plan, hardLimit }`：三份 DashboardService 响应。Claude 到期检查仍会读取凭据并可能刷新（`src/claude-oauth.ts#refreshClaudeIfDue`）。
 这种模式下跳过 Cursor 用量，不带 coding 数据。没有凭据时看 `src/*.test.mts` 里喂录制页的用例：
 `coding-contract.test.mts` 把上报器各条路径产出的载荷，交给站点真正的校验（`shared/coding-usage.ts` 与 `shared/ingest/agents.ts`）

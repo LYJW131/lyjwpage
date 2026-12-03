@@ -106,17 +106,6 @@ export const config = {
 
   antigravityAccounts: parseAntigravityAccounts(process.env.ANTIGRAVITY_ACCOUNTS),
 
-  antigravityQuotaUrl:
-    process.env.ANTIGRAVITY_QUOTA_URL?.trim() ||
-    "https://daily-cloudcode-pa.googleapis.com/v1internal:retrieveUserQuotaSummary",
-
-  antigravityCliVersion: process.env.ANTIGRAVITY_CLI_VERSION?.trim() || "1.4.5",
-
-  antigravityOAuth: {
-    clientId: process.env.ANTIGRAVITY_OAUTH_CLIENT_ID?.trim() ?? "",
-    clientSecret: process.env.ANTIGRAVITY_OAUTH_CLIENT_SECRET?.trim() ?? "",
-  },
-
   agyBin: process.env.AGY_BIN?.trim() || "agy",
 
   devinBin: process.env.DEVIN_BIN?.trim() || "devin",
