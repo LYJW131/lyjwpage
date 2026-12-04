@@ -288,6 +288,20 @@ test("fetchAntigravity 按槽位传 HOME 调官方 CLI，并隔离单号鉴权�
     );
     assert.equal(invalidJson?.limitsError, "agy usage returned invalid JSON");
 
+    const emptyOut = await fetchAntigravity(
+      [{ id: "default", planLabel: "Google AI Pro" }],
+      baseHome,
+      async () => "   \n",
+    );
+    assert.equal(emptyOut?.limitsError, "agy usage returned empty output");
+
+    const authStdout = await fetchAntigravity(
+      [{ id: "default", planLabel: "Google AI Pro" }],
+      baseHome,
+      async () => "Please sign in to view account usage.",
+    );
+    assert.match(authStdout?.limitsError ?? "", /session expired/i);
+
     const timedOut = await fetchAntigravity(
       [{ id: "default", planLabel: "Google AI Pro" }],
       baseHome,
@@ -296,6 +310,40 @@ test("fetchAntigravity 按槽位传 HOME 调官方 CLI，并隔离单号鉴权�
       },
     );
     assert.match(timedOut?.limitsError ?? "", /timed out/);
+  } finally {
+    await rm(baseHome, { recursive: true, force: true });
+  }
+});
+
+test("fetchAntigravity 多账号严格串行执行，不同时拉起多个 agy 进程", async () => {
+  const baseHome = await mkdtemp(path.join(os.tmpdir(), "agy-serial-"));
+  const ultraHome = antigravityHome("ultra", baseHome);
+  await touchToken(baseHome);
+  await touchToken(ultraHome);
+
+  let inFlight = 0;
+  let maxConcurrent = 0;
+  const order: string[] = [];
+  try {
+    const row = await fetchAntigravity(
+      [
+        { id: "ultra", planLabel: "Google AI Ultra" },
+        { id: "default", planLabel: "Google AI Pro" },
+      ],
+      baseHome,
+      async (home) => {
+        inFlight += 1;
+        maxConcurrent = Math.max(maxConcurrent, inFlight);
+        order.push(home);
+        await new Promise((resolve) => setTimeout(resolve, 25));
+        inFlight -= 1;
+        return JSON.stringify(quota);
+      },
+    );
+    assert.equal(maxConcurrent, 1);
+    assert.deepEqual(order, [ultraHome, baseHome]);
+    assert.equal(row?.limitsError, null);
+    assert.equal(row?.accounts?.length, 2);
   } finally {
     await rm(baseHome, { recursive: true, force: true });
   }
