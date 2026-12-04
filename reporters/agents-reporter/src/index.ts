@@ -38,17 +38,14 @@ async function collectCursor(): Promise<CursorFacts> {
 }
 
 async function collectPayload(ids: readonly AgentId[] = config.agentIds): Promise<PushPayload> {
-  const [agents, cursor] = await Promise.all([
-    (async () => {
-      try {
-        await refreshClaudeIfDue();
-      } catch (error) {
-        failure("claude-oauth", error);
-      }
-      return collectAgents(ids);
-    })(),
-    collectCursor(),
-  ]);
+  try {
+    await refreshClaudeIfDue();
+  } catch (error) {
+    failure("claude-oauth", error);
+  }
+  // 限额（含 agy 子进程）与 Cursor 全量历史错峰执行，避免在低配机器上同时抢占 CPU 与内存。
+  const agents = await collectAgents(ids);
+  const cursor = await collectCursor();
   return { collectedAt: new Date().toISOString(), agents, ...cursor };
 }
 

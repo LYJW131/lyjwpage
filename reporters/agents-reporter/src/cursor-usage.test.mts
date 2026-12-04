@@ -4,11 +4,15 @@ import test from "node:test";
 import { estimateCursorCost } from "../dist/cursor-pricing.js";
 import {
   aggregateEvents,
+  applyFullRefreshFailure,
   applyIncrementalLedger,
   applyLedger,
   failedUsage,
   fetchCursorHistory,
+  FULL_REFRESH_MS,
+  FULL_RETRY_BACKOFF_MS,
   incrementalSince,
+  needsFullRefresh,
   parseUsagePage,
   reconcilePages,
   sessionFromAccessToken,
@@ -348,4 +352,39 @@ test("这一轮拉失败只换状态：不带 days，collectedAt 是账本里最
 
 test("增量从上海时间昨天 0 点开始拉", () => {
   assert.equal(incrementalSince(Date.parse("2026-09-22T16:30:00Z")), Date.parse("2026-09-21T16:00:00Z"));
+});
+
+test("全量核对失败后在退避窗口内退回增量，窗口过后恢复重试，成功后清除退避", () => {
+  const t0 = Date.parse("2026-12-04T00:00:00.000Z");
+  const initial = applyLedger(null, "acct", [ledgerDay("2026-12-04", 10)], new Date(t0).toISOString(), 0).ledger;
+
+  assert.equal(needsFullRefresh(initial, "acct", t0 + FULL_REFRESH_MS - 1_000), false);
+  const dueAt = t0 + FULL_REFRESH_MS;
+  assert.equal(needsFullRefresh(initial, "acct", dueAt), true);
+
+  const failed = applyFullRefreshFailure(initial, new Date(dueAt).toISOString());
+  assert.equal(needsFullRefresh(failed, "acct", dueAt + 60_000), false);
+  assert.equal(needsFullRefresh(failed, "acct", dueAt + FULL_RETRY_BACKOFF_MS - 1_000), false);
+
+  const afterIncremental = applyIncrementalLedger(
+    failed,
+    [ledgerDay("2026-12-05", 5)],
+    new Date(dueAt + 3_600_000).toISOString(),
+  ).ledger;
+  assert.equal(needsFullRefresh(afterIncremental, "acct", dueAt + 3_600_000 + 60_000), false);
+  assert.equal(needsFullRefresh(afterIncremental, "acct", dueAt + FULL_RETRY_BACKOFF_MS), true);
+
+  // 换账号或首次缺 fullAt 时不走退避，仍必须全量。
+  assert.equal(needsFullRefresh(failed, "other-acct", dueAt + 60_000), true);
+  assert.equal(needsFullRefresh({ ...failed, fullAt: undefined }, "acct", dueAt + 60_000), true);
+
+  const recovered = applyLedger(
+    failed,
+    "acct",
+    [ledgerDay("2026-12-05", 5)],
+    new Date(dueAt + FULL_RETRY_BACKOFF_MS).toISOString(),
+    0,
+  ).ledger;
+  assert.equal(recovered.fullFailedAt, undefined);
+  assert.equal(needsFullRefresh(recovered, "acct", dueAt + FULL_RETRY_BACKOFF_MS + 60_000), false);
 });

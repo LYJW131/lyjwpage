@@ -20,7 +20,7 @@ Cursor 的用量历史在云端，Mac 合盖时云端线程还在跑，所以这
 一轮只取到期的那几家（`src/cadence.ts#Schedule`），每轮：
 
 1. 需要的话刷新 Claude 的 OAuth
-2. 到期的那几家自己打各家限额接口（参考了 TokenTracker 的读取逻辑，没有依赖它）；同时并行拉 Cursor 的用量事件，产出 `codingUsage` / `codingActivity` / `codingTokenBuckets`
+2. 到期的那几家自己打各家限额接口（参考了 TokenTracker 的读取逻辑，没有依赖它）；随后错峰拉 Cursor 的用量事件，产出 `codingUsage` / `codingActivity` / `codingTokenBuckets`
 3. 按 MacTelemetryHub `AgentLimitsCollector` 的规则翻译成站点请求体
 4. POST 到站点：这一轮没取的几家不带，站点按 id 留着各自上一次的值和时间
 
@@ -129,7 +129,7 @@ cursor、`agy`、`devin` 下载版本化地址后核对 Dockerfile 里写死的�
 用量历史用同一份 JWT 拼 `WorkosCursorSessionToken`，分页打
 `https://cursor.com/api/dashboard/get-filtered-usage-events`，按 `Asia/Shanghai` 收成日行。平时只拉上海时间
 昨天 0 点以来的事件、整天替换这两天；每 `FULL_REFRESH_MS`（或换账号、账本还没全量过时）整段历史重拉一次核对，
-那一次的问题记进账本，增量轮次沿用。
+那一次的问题记进账本，增量轮次沿用；已有完整账本时若全量核对因非登录过期错误失败，在 `FULL_RETRY_BACKOFF_MS` 内退避走增量，避免每轮反复重翻全量历史。
 Cursor 的零事件响应会省略空数组和总数字段（`{}`）；历史解析按零事件处理，非空历史仍按服务端总数核对分页，错误对象不能覆盖账本。
 账本在数据卷的 `/data/cursor-usage.json`（只有聚合，没有 token）。每条请求按公开 API 价估一次费用：价目跟
 Mac 上的 ccusage 一样在线取 `https://models.dev/api.json`（只认官方厂商，`ONLINE_TTL_MS` 内复用），取不到沿用上一份，
@@ -181,7 +181,7 @@ Cursor 的此刻速率。闲着时不单独查，限额那一轮拉用量时顺�
 剩余百分比整个字段不出现，只要重置时刻还在就记 100% 已用（`src/providers/devin.ts#rowFromDevinStatus`）。401 / 403 时这一行带
 `Devin session expired — run \`devin auth login --force-manual-token-flow\` to re-authenticate.`。没登录就不发这一行。
 
-**antigravity。** 单号登录态在 `/data/.gemini/antigravity-cli/antigravity-oauth-token`；配置 `ANTIGRAVITY_ACCOUNTS`（如 `ultra:Google AI Ultra,default:Google AI Pro`）时，`default` 槽位继续读 `/data/.gemini/antigravity-cli`，其余槽位读 `/data/antigravity/<槽位>/.gemini/antigravity-cli`，各号并行拉取，单号失效只在对应 `accounts[]` 条目标 `limitsError`、不影响另一号。上报器先核对对应槽位的凭据文件是否存在，存在时按槽位设置 `HOME` 直接调用官方 `agy usage --json`（`src/providers/antigravity.ts#runAgyUsage`），由官方 CLI 自行完成鉴权、OAuth 续期与写回，读取 `command.data.groups` 里的各模型分组与窗口；未开启窗口返回的 `1970-01-01T00:00:00Z` 记作 `resetsAt: null`。
+**antigravity。** 单号登录态在 `/data/.gemini/antigravity-cli/antigravity-oauth-token`；配置 `ANTIGRAVITY_ACCOUNTS`（如 `ultra:Google AI Ultra,default:Google AI Pro`）时，`default` 槽位继续读 `/data/.gemini/antigravity-cli`，其余槽位读 `/data/antigravity/<槽位>/.gemini/antigravity-cli`，各号串行拉取，单号失效只在对应 `accounts[]` 条目标 `limitsError`、不影响另一号。上报器先核对对应槽位的凭据文件是否存在，存在时按槽位设置 `HOME` 并在系统临时目录直接调用官方 `agy usage --json`（`src/providers/antigravity.ts#runAgyUsage`），由官方 CLI 自行完成鉴权、OAuth 续期与写回，读取 `command.data.groups` 里的各模型分组与窗口；未开启窗口返回的 `1970-01-01T00:00:00Z` 记作 `resetsAt: null`。
 
 cursor-agent（自带一个 node）和 agy 都是 glibc 二进制，alpine 加 `gcompat` 实测跑不起来（缺 `fcntl64` /
 `__open`），所以运行段是 `node:24-bookworm-slim`。agy 不走它的安装脚本（脚本按 libc 选清单，musl 那份不存在），

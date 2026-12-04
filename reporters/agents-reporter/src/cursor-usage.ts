@@ -4,7 +4,7 @@ import path from "node:path";
 import { bucketStart, type CodingActivityReport, type CodingTokenBucketReport, type CodingUsageAgent, type CodingUsageDay } from "./coding-usage.js";
 import { config } from "./config.js";
 import { aggregateEvents, CURSOR_AGENT_ID, cursorActivityReport, cursorBucketReport, emptyDay, latestOf, shanghaiDay, type CursorUsageDay } from "./cursor-aggregate.js";
-import { fetchCursorHistory, sessionFromAccessToken } from "./cursor-history.js";
+import { fetchCursorHistory, sessionFromAccessToken, type UsageEvent } from "./cursor-history.js";
 import { modelName, refreshOnlinePrices } from "./cursor-pricing.js";
 import { readCursorAccessToken } from "./providers/cursor.js";
 
@@ -13,16 +13,19 @@ export { CursorUsageError, fetchCursorHistory, fetchRecentRows, parseRecentPage,
 
 const BUCKET_SPAN_MS = 24 * 3_600_000;
 
-type Ledger = {
+export type Ledger = {
   version: 1;
   accountHash: string;
   collectedAt: string;
   days: Record<string, CursorUsageDay>;
   fullAt?: string;
+  fullFailedAt?: string;
   fullProblems?: string[];
 };
 
-const FULL_REFRESH_MS = 6 * 3_600_000;
+export const FULL_REFRESH_MS = 24 * 3_600_000;
+export const FULL_RETRY_BACKOFF_MS = 6 * 3_600_000;
+const SESSION_EXPIRED_ERROR = "Cursor session expired";
 
 function ledgerPath(): string {
   return path.join(config.home || "/data", "cursor-usage.json");
@@ -40,6 +43,7 @@ async function readLedger(): Promise<Ledger | null> {
       collectedAt: typeof row.collectedAt === "string" ? row.collectedAt : "",
       days: row.days,
       ...(typeof row.fullAt === "string" ? { fullAt: row.fullAt } : {}),
+      ...(typeof row.fullFailedAt === "string" ? { fullFailedAt: row.fullFailedAt } : {}),
       ...(Array.isArray(row.fullProblems) && row.fullProblems.every((item) => typeof item === "string")
         ? { fullProblems: row.fullProblems }
         : {}),
@@ -155,10 +159,22 @@ export function incrementalSince(now: number): number {
   return Date.parse(`${shanghaiDay(now - 86_400_000)}T00:00:00+08:00`);
 }
 
-function needsFullRefresh(ledger: Ledger | null, accountHash: string, now: number): boolean {
+export function applyFullRefreshFailure(previous: Ledger, failedAt: string): Ledger {
+  return { ...previous, fullFailedAt: failedAt };
+}
+
+export function needsFullRefresh(ledger: Ledger | null, accountHash: string, now: number): boolean {
   if (!ledger || ledger.accountHash !== accountHash || !ledger.fullAt) return true;
   const fullAt = Date.parse(ledger.fullAt);
-  return !Number.isFinite(fullAt) || now - fullAt >= FULL_REFRESH_MS || now < fullAt;
+  if (!Number.isFinite(fullAt) || now < fullAt) return true;
+  if (now - fullAt < FULL_REFRESH_MS) return false;
+  if (ledger.fullFailedAt) {
+    const failedAt = Date.parse(ledger.fullFailedAt);
+    if (Number.isFinite(failedAt) && now >= failedAt && now - failedAt < FULL_RETRY_BACKOFF_MS) {
+      return false;
+    }
+  }
+  return true;
 }
 
 export type CursorCollected = {
@@ -176,10 +192,25 @@ export async function collectCursorUsage(now = Date.now()): Promise<CursorCollec
   const previous = await readLedger();
   const full = needsFullRefresh(previous, session.accountHash, now);
   const since = full ? 0 : incrementalSince(now);
-  const [events] = await Promise.all([
-    fetchCursorHistory(session.cookie, now, undefined, since),
-    refreshOnlinePrices(now),
-  ]);
+  let events: UsageEvent[];
+  try {
+    [events] = await Promise.all([
+      fetchCursorHistory(session.cookie, now, undefined, since),
+      refreshOnlinePrices(now),
+    ]);
+  } catch (error) {
+    const isAuthExpired = error instanceof Error && error.message === SESSION_EXPIRED_ERROR;
+    if (full && previous?.accountHash === session.accountHash && previous.fullAt && !isAuthExpired) {
+      try {
+        await writeLedger(applyFullRefreshFailure(previous, new Date(now).toISOString()));
+      } catch (writeError) {
+        console.error(
+          `[cursor-usage] 写入全量失败退避标记失败：${writeError instanceof Error ? writeError.message : String(writeError)}`,
+        );
+      }
+    }
+    throw error;
+  }
   const aggregated = aggregateEvents(events, now);
   const collectedAt = new Date(now).toISOString();
   let applied: { ledger: Ledger; usage: CodingUsageAgent };

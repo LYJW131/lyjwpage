@@ -1,5 +1,6 @@
 import { execFile } from "node:child_process";
 import { access } from "node:fs/promises";
+import os from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
 
@@ -7,9 +8,10 @@ import { config, type AntigravityAccountConfig } from "../config.js";
 import type { AgentAccountLimits, AgentLimit, AgentRow } from "../site.js";
 import { object, rowFromWindows, text, unixSeconds } from "../windows.js";
 
-const CLI_TIMEOUT_MS = 30_000;
+const CLI_TIMEOUT_MS = 60_000;
 const CLI_MAX_BUFFER = 1024 * 1024;
 const EXPIRED_MESSAGE = "Antigravity session expired — run `agy` to re-authenticate";
+const AUTH_ERROR_RE = /please sign in|not signed in|invalid_grant|unauthorized|unauthenticated|401/i;
 const NAMED_SLOTS = ["primary", "secondary", "tertiary", "quaternary"] as const;
 
 export type AgyUsageRunner = (home: string) => Promise<string>;
@@ -196,11 +198,16 @@ async function hasTokenFile(home: string): Promise<boolean> {
 }
 
 async function runAgyUsage(home: string): Promise<string> {
-  const { stdout } = await execFileAsync(config.agyBin, ["usage", "--json"], {
+  // agy 会为 cwd 挂载文件监视器，指定临时目录避免扫描容器工作目录与 node_modules。
+  const { stdout, stderr } = await execFileAsync(config.agyBin, ["usage", "--json"], {
+    cwd: os.tmpdir(),
     env: { ...process.env, HOME: home },
     timeout: CLI_TIMEOUT_MS,
     maxBuffer: CLI_MAX_BUFFER,
   });
+  if (!stdout.trim() && stderr.trim()) {
+    throw Object.assign(new Error("agy usage returned empty stdout"), { stderr, stdout });
+  }
   return stdout;
 }
 
@@ -212,7 +219,7 @@ function formatCliError(error: unknown): string {
   const stderr = text(rec?.stderr);
   const stdout = text(rec?.stdout);
   const combined = [stderr, stdout].filter(Boolean).join("\n");
-  if (/please sign in|not signed in|invalid_grant|unauthorized|unauthenticated|401/i.test(combined)) {
+  if (AUTH_ERROR_RE.test(combined)) {
     return EXPIRED_MESSAGE;
   }
   const detail = (stderr ?? stdout)?.split(/\r?\n/)[0]?.trim();
@@ -229,10 +236,17 @@ async function fetchSingleAntigravity(
   const plan = planLabel ? { tier: planLabel, label: planLabel } : null;
   try {
     const raw = await runner(home);
+    const trimmed = raw.trim();
+    if (!trimmed) {
+      return { id: "antigravity", plan, limits: [], limitsError: "agy usage returned empty output" };
+    }
     let parsed: unknown;
     try {
-      parsed = JSON.parse(raw.trim());
+      parsed = JSON.parse(trimmed);
     } catch {
+      if (AUTH_ERROR_RE.test(trimmed)) {
+        return { id: "antigravity", plan, limits: [], limitsError: EXPIRED_MESSAGE };
+      }
       return { id: "antigravity", plan, limits: [], limitsError: "agy usage returned invalid JSON" };
     }
     return rowFromAntigravityQuota(parsed, planLabel);
@@ -249,14 +263,14 @@ export async function fetchAntigravity(
   if (accounts.length === 0) {
     return fetchSingleAntigravity(baseHome, config.antigravityPlanLabel, runner);
   }
-  const results = await Promise.all(
-    accounts.map(async (account) => {
-      const home = antigravityHome(account.id, baseHome);
-      const planLabel = account.planLabel || (accounts.length === 1 ? config.antigravityPlanLabel : "");
-      const row = await fetchSingleAntigravity(home, planLabel, runner);
-      return { account, planLabel, row };
-    }),
-  );
+  // 单次 agy 会拉起完整 language server，串行避免在低配机器上并发争抢 CPU 与内存。
+  const results: Array<{ account: AntigravityAccountConfig; planLabel: string; row: AgentRow | null }> = [];
+  for (const account of accounts) {
+    const home = antigravityHome(account.id, baseHome);
+    const planLabel = account.planLabel || (accounts.length === 1 ? config.antigravityPlanLabel : "");
+    const row = await fetchSingleAntigravity(home, planLabel, runner);
+    results.push({ account, planLabel, row });
+  }
   if (results.length === 1 && results[0]!.account.id === "default") {
     const only = results[0]!;
     if (only.row) return only.row;
