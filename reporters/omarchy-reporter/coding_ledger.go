@@ -19,7 +19,7 @@ type persistedSessionDay struct {
 	TotalTokens         int64            `json:"totalTokens"`
 	CostUSD             float64          `json:"costUSD"`
 	CostComplete        bool             `json:"costComplete"`
-	CostBackfilled      bool             `json:"costBackfilled,omitempty"`
+	CostEstimated       bool             `json:"costEstimated,omitempty"`
 	Models              map[string]int64 `json:"models"`
 }
 
@@ -79,6 +79,8 @@ func (c *codingCollector) saveLedgerLocked(l *codingLedger) {
 
 func summarizeSession(events []tokenEvent, nowMs int64, pricer *codingPricer) *persistedSession {
 	s := &persistedSession{Days: map[string]*persistedSessionDay{}}
+	reportedDays := map[string]bool{}
+	estimatedDays := map[string]bool{}
 	for _, ev := range events {
 		if ev.tsMs > nowMs+60_000 {
 			continue
@@ -97,6 +99,7 @@ func summarizeSession(events []tokenEvent, nowMs int64, pricer *codingPricer) *p
 		d.TotalTokens += ev.totalTokens
 		if ev.costKnown {
 			d.CostUSD += ev.costUSD
+			reportedDays[dateStr] = true
 		} else if ev.totalTokens > 0 {
 			priceModel := ev.model
 			if priceModel == "" {
@@ -104,6 +107,7 @@ func summarizeSession(events []tokenEvent, nowMs int64, pricer *codingPricer) *p
 			}
 			if c, ok := pricer.estimate(priceModel, ev.inputTokens, ev.outputTokens, ev.cacheRead, ev.cacheCreation); ok {
 				d.CostUSD += c
+				estimatedDays[dateStr] = true
 			} else {
 				d.CostComplete = false
 			}
@@ -120,6 +124,11 @@ func summarizeSession(events []tokenEvent, nowMs int64, pricer *codingPricer) *p
 			}
 		}
 	}
+	for dateStr, d := range s.Days {
+		if estimatedDays[dateStr] && !reportedDays[dateStr] {
+			d.CostEstimated = true
+		}
+	}
 	return s
 }
 
@@ -133,15 +142,15 @@ func backfillSessionCosts(sess *persistedSession, pricer *codingPricer) bool {
 			continue
 		}
 		// Never overwrite provider-reported partial costs (e.g. Pi sessions);
-		// only backfill rows with no cost yet or rows produced by an earlier partial backfill.
-		if sd.CostUSD > 0 && !sd.CostBackfilled {
+		// only backfill rows with no cost yet or rows whose cost came purely from estimation.
+		if sd.CostUSD > 0 && !sd.CostEstimated {
 			continue
 		}
 		cost, complete := pricer.estimateDayRow(sd)
-		if (cost > 0 || complete) && (math.Abs(cost-sd.CostUSD) > 1e-9 || complete != sd.CostComplete || !sd.CostBackfilled) {
+		if (cost > 0 || complete) && (math.Abs(cost-sd.CostUSD) > 1e-9 || complete != sd.CostComplete || !sd.CostEstimated) {
 			sd.CostUSD = cost
 			sd.CostComplete = complete
-			sd.CostBackfilled = true
+			sd.CostEstimated = true
 			changed = true
 		}
 	}

@@ -294,7 +294,7 @@ func TestBackfillRecomputesPartialBackfillAfterRatesUpdate(t *testing.T) {
 						},
 					},
 				},
-				// Provider-reported partial Pi day (CostUSD > 0, CostBackfilled == false) must not be overwritten.
+				// Provider-reported partial Pi day (CostUSD > 0, CostEstimated == false) must not be overwritten.
 				piDeletedPath: {
 					LatestTs: time.Date(2026, 11, 24, 10, 0, 0, 0, siteLocation).UnixMilli(),
 					Days: map[string]*persistedSessionDay{
@@ -361,5 +361,62 @@ func TestBackfillRecomputesPartialBackfillAfterRatesUpdate(t *testing.T) {
 	wantFull := 100_000*3e-6 + 100_000*5e-6 // $0.80
 	if !d2.CostComplete || math.Abs(d2.APIEquivalentCostUSD-wantFull) > 1e-9 {
 		t.Fatalf("round 2 recomputed backfill mismatch: got %+v, want (%.6f, true)", d2, wantFull)
+	}
+}
+
+func TestSummarizeMarksEstimatedPartialDayRecomputableAfterLogDeletion(t *testing.T) {
+	home := t.TempDir()
+	ledgerPath := filepath.Join(home, "ledger.json")
+	ratesPath := filepath.Join(home, ".t3", "userdata", "usage-model-rates.json")
+	t3Path := filepath.Join(
+		home, ".t3", "userdata", "providers", "antigravity", "h1",
+		"antigravity-acp", "brain", "conv-partial", ".system_generated", "logs", "transcript.jsonl",
+	)
+	writeFile(t, t3Path, `{"step_index":0,"created_at":"2026-12-08T01:00:00Z","model":"gemini-4-neon-high","input_tokens":100000,"output_tokens":0}
+{"step_index":1,"created_at":"2026-12-08T01:05:00Z","model":"future-worker-model","input_tokens":100000,"output_tokens":0}
+`)
+
+	now := time.Date(2026, 12, 8, 12, 0, 0, 0, siteLocation)
+	c1 := newCodingCollector(home)
+	c1.ledgerPath = ledgerPath
+	c1.piLister = nil
+	c1.pricer.onlineURL = ""
+	r1 := c1.collect(context.Background(), now)
+	if r1 == nil || len(r1.Usage.Agents) != 1 || len(r1.Usage.Agents[0].Days) != 1 {
+		t.Fatalf("round 1 unexpected: %+v", r1)
+	}
+	d1 := r1.Usage.Agents[0].Days[0]
+	if d1.CostComplete || math.Abs(d1.APIEquivalentCostUSD-0.30) > 1e-9 {
+		t.Fatalf("round 1 mismatch: %+v", d1)
+	}
+
+	// Delete the source transcript, then add pricing for future-worker-model ($5/M input).
+	if err := os.Remove(t3Path); err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, ratesPath, `{
+		"fetchedAtMs": 1796717156147,
+		"document": {
+			"gemini/gemini-4-neon": {
+				"input_cost_per_token": 3e-6,
+				"output_cost_per_token": 1.5e-5,
+				"cache_read_input_token_cost": 1.5e-7
+			},
+			"future-worker-model": {
+				"input_cost_per_token": 5e-6,
+				"output_cost_per_token": 2e-5
+			}
+		}
+	}`)
+
+	c2 := newCodingCollector(home)
+	c2.ledgerPath = ledgerPath
+	c2.piLister = nil
+	c2.pricer.onlineURL = ""
+	r2 := c2.collect(context.Background(), now.Add(time.Minute))
+	d2 := r2.Usage.Agents[0].Days[0]
+	want := 100_000*3e-6 + 100_000*5e-6
+	if !d2.CostComplete || math.Abs(d2.APIEquivalentCostUSD-want) > 1e-9 {
+		t.Fatalf("round 2 recompute after log deletion mismatch: got %+v, want (%.6f, true)", d2, want)
 	}
 }
