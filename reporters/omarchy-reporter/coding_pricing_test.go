@@ -252,3 +252,114 @@ func TestCodingPricerOnlineFallback(t *testing.T) {
 		t.Fatalf("online estimate mismatch: got %.8f (ok=%v), want %.8f", cost, ok, want)
 	}
 }
+
+func TestBackfillUsesBaseRatesForTieredModels(t *testing.T) {
+	p := &codingPricer{}
+	// Daily sum (300k input) exceeds gpt-6.2-astra's 272k per-request threshold,
+	// so daily backfill must use base rate ($8/M -> $2.40) instead of 2x long-context
+	// rate ($4.80) and leave CostComplete=false because per-request tiers are unknown.
+	sd := &persistedSessionDay{
+		InputTokens: 300_000,
+		TotalTokens: 300_000,
+		Models:      map[string]int64{"gpt-6-2-astra": 300_000},
+	}
+	cost, complete := p.estimateDayRow(sd)
+	want := 300_000 * 8e-6
+	if complete || math.Abs(cost-want) > 1e-9 {
+		t.Fatalf("expected base-rate incomplete backfill (%.6f, false), got (%.6f, %v)", want, cost, complete)
+	}
+}
+
+func TestBackfillRecomputesPartialBackfillAfterRatesUpdate(t *testing.T) {
+	home := t.TempDir()
+	ledgerPath := filepath.Join(home, "ledger.json")
+	ratesPath := filepath.Join(home, ".t3", "userdata", "usage-model-rates.json")
+	deletedPath := filepath.Join(home, ".t3", "userdata", "providers", "antigravity", "h1", "antigravity-acp", "brain", "gone2", ".system_generated", "logs", "transcript.jsonl")
+	piDeletedPath := filepath.Join(home, ".pi", "agent", "sessions", "proj", "gone-pi.jsonl")
+
+	seed := codingLedger{
+		Version: 1,
+		Agents: map[string]map[string]*persistedSession{
+			"t3code": {
+				deletedPath: {
+					LatestTs: time.Date(2026, 11, 25, 10, 0, 0, 0, siteLocation).UnixMilli(),
+					Days: map[string]*persistedSessionDay{
+						"2026-11-25": {
+							InputTokens: 200_000,
+							TotalTokens: 200_000,
+							Models: map[string]int64{
+								"gemini-4-neon-high":  100_000,
+								"future-unseen-model": 100_000,
+							},
+						},
+					},
+				},
+				// Provider-reported partial Pi day (CostUSD > 0, CostBackfilled == false) must not be overwritten.
+				piDeletedPath: {
+					LatestTs: time.Date(2026, 11, 24, 10, 0, 0, 0, siteLocation).UnixMilli(),
+					Days: map[string]*persistedSessionDay{
+						"2026-11-24": {
+							InputTokens:  100_000,
+							TotalTokens:  100_000,
+							CostUSD:      0.42,
+							CostComplete: false,
+							Models:       map[string]int64{"gemini-4-neon-high": 100_000},
+						},
+					},
+				},
+			},
+		},
+	}
+	raw, err := json.Marshal(seed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, ledgerPath, string(raw))
+
+	now := time.Date(2026, 12, 8, 12, 0, 0, 0, siteLocation)
+	c1 := newCodingCollector(home)
+	c1.ledgerPath = ledgerPath
+	c1.piLister = nil
+	c1.pricer.onlineURL = ""
+	r1 := c1.collect(context.Background(), now)
+	if r1 == nil || len(r1.Usage.Agents) != 1 || len(r1.Usage.Agents[0].Days) != 2 {
+		t.Fatalf("round 1 unexpected: %+v", r1)
+	}
+	// 2026-11-24 preserves provider-reported $0.42.
+	if math.Abs(r1.Usage.Agents[0].Days[0].APIEquivalentCostUSD-0.42) > 1e-9 {
+		t.Fatalf("provider-reported day overwritten: %+v", r1.Usage.Agents[0].Days[0])
+	}
+	// 2026-11-25 partially backfills neon (100k * 3e-6 = $0.30) and stays incomplete.
+	d1 := r1.Usage.Agents[0].Days[1]
+	if d1.CostComplete || math.Abs(d1.APIEquivalentCostUSD-0.30) > 1e-9 {
+		t.Fatalf("round 1 partial backfill mismatch: %+v", d1)
+	}
+
+	// Now T3 updates usage-model-rates.json with pricing for future-unseen-model ($5/M input).
+	writeFile(t, ratesPath, `{
+		"fetchedAtMs": 1796717156147,
+		"document": {
+			"gemini/gemini-4-neon": {
+				"input_cost_per_token": 3e-6,
+				"output_cost_per_token": 1.5e-5,
+				"cache_read_input_token_cost": 1.5e-7
+			},
+			"future-unseen-model": {
+				"input_cost_per_token": 5e-6,
+				"output_cost_per_token": 2e-5
+			}
+		}
+	}`)
+
+	// Fresh collector instance reloads persisted ledger and recomputes the partial backfill.
+	c2 := newCodingCollector(home)
+	c2.ledgerPath = ledgerPath
+	c2.piLister = nil
+	c2.pricer.onlineURL = ""
+	r2 := c2.collect(context.Background(), now.Add(time.Minute))
+	d2 := r2.Usage.Agents[0].Days[1]
+	wantFull := 100_000*3e-6 + 100_000*5e-6 // $0.80
+	if !d2.CostComplete || math.Abs(d2.APIEquivalentCostUSD-wantFull) > 1e-9 {
+		t.Fatalf("round 2 recomputed backfill mismatch: got %+v, want (%.6f, true)", d2, wantFull)
+	}
+}

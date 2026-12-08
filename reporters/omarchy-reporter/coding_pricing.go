@@ -457,35 +457,46 @@ func (p *codingPricer) lookup(model string) (modelPrice, bool) {
 	return modelPrice{}, false
 }
 
-func (p *codingPricer) estimateFloat(model string, input, output, cacheRead, cacheWrite float64) (float64, bool) {
+func (p *codingPricer) estimateFloat(model string, input, output, cacheRead, cacheWrite float64, useTiers bool) (float64, bool, bool) {
 	if input < 0 || output < 0 || cacheRead < 0 || cacheWrite < 0 {
-		return 0, false
+		return 0, false, false
 	}
 	price, ok := p.lookup(model)
 	if !ok {
-		return 0, false
+		return 0, false, false
 	}
 	prompt := input + cacheRead + cacheWrite
 	r := price.base
-	for _, tier := range price.tiers {
-		if prompt > float64(tier.threshold) {
-			r = tier.rates
-			break
+	tierAmbiguous := false
+	if useTiers {
+		for _, tier := range price.tiers {
+			if prompt > float64(tier.threshold) {
+				r = tier.rates
+				break
+			}
+		}
+	} else if len(price.tiers) > 0 {
+		minThreshold := price.tiers[len(price.tiers)-1].threshold
+		if prompt > float64(minThreshold) {
+			tierAmbiguous = true
 		}
 	}
 	total := input*r.input + output*r.output + cacheRead*r.cacheRead + cacheWrite*r.cacheWrite
 	if math.IsNaN(total) || math.IsInf(total, 0) || total < 0 {
-		return 0, false
+		return 0, false, false
 	}
-	return total, true
+	return total, true, tierAmbiguous
 }
 
 func (p *codingPricer) estimate(model string, input, output, cacheRead, cacheWrite int64) (float64, bool) {
-	return p.estimateFloat(model, float64(input), float64(output), float64(cacheRead), float64(cacheWrite))
+	cost, ok, _ := p.estimateFloat(model, float64(input), float64(output), float64(cacheRead), float64(cacheWrite), true)
+	return cost, ok
 }
 
 // estimateDayRow backfills cost for a persisted session day whose source transcript
 // has already been deleted from disk, prorating token buckets across its recorded models.
+// Because daily aggregates lack per-request prompt lengths, base rates are used rather
+// than applying per-request long-context tiers to the daily sum.
 func (p *codingPricer) estimateDayRow(sd *persistedSessionDay) (float64, bool) {
 	if sd == nil || sd.TotalTokens <= 0 || len(sd.Models) == 0 {
 		return 0, false
@@ -517,16 +528,20 @@ func (p *codingPricer) estimateDayRow(sd *persistedSessionDay) (float64, bool) {
 			effModel = dominantModel
 		}
 		frac := float64(tok) / float64(sumModels)
-		c, ok := p.estimateFloat(
+		c, ok, tierAmbiguous := p.estimateFloat(
 			effModel,
 			float64(sd.InputTokens)*frac,
 			float64(sd.OutputTokens)*frac,
 			float64(sd.CacheReadTokens)*frac,
 			float64(sd.CacheCreationTokens)*frac,
+			false,
 		)
 		if !ok {
 			allPriced = false
 			continue
+		}
+		if tierAmbiguous {
+			allPriced = false
 		}
 		totalCost += c
 	}

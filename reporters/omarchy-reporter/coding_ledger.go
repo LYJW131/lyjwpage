@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"math"
 	"os"
 	"path/filepath"
 	"sort"
@@ -18,6 +19,7 @@ type persistedSessionDay struct {
 	TotalTokens         int64            `json:"totalTokens"`
 	CostUSD             float64          `json:"costUSD"`
 	CostComplete        bool             `json:"costComplete"`
+	CostBackfilled      bool             `json:"costBackfilled,omitempty"`
 	Models              map[string]int64 `json:"models"`
 }
 
@@ -127,13 +129,19 @@ func backfillSessionCosts(sess *persistedSession, pricer *codingPricer) bool {
 	}
 	changed := false
 	for _, sd := range sess.Days {
-		if sd == nil || sd.TotalTokens <= 0 || sd.CostUSD > 0 || sd.CostComplete {
+		if sd == nil || sd.TotalTokens <= 0 || sd.CostComplete {
+			continue
+		}
+		// Never overwrite provider-reported partial costs (e.g. Pi sessions);
+		// only backfill rows with no cost yet or rows produced by an earlier partial backfill.
+		if sd.CostUSD > 0 && !sd.CostBackfilled {
 			continue
 		}
 		cost, complete := pricer.estimateDayRow(sd)
-		if cost > 0 || complete {
+		if (cost > 0 || complete) && (math.Abs(cost-sd.CostUSD) > 1e-9 || complete != sd.CostComplete || !sd.CostBackfilled) {
 			sd.CostUSD = cost
 			sd.CostComplete = complete
+			sd.CostBackfilled = true
 			changed = true
 		}
 	}
