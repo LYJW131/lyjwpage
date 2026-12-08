@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"math"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -57,6 +58,7 @@ func TestCodingCollectorSplitsT3AndStandaloneAgy(t *testing.T) {
 	c := newCodingCollector(home)
 	c.ledgerPath = filepath.Join(home, "ledger.json")
 	c.piLister = func(context.Context, string) []string { return []string{claimedPi} }
+	c.pricer.onlineURL = ""
 
 	got := c.collect(context.Background(), now)
 	if got == nil || got.Usage == nil || got.Activity == nil || got.Buckets == nil {
@@ -77,13 +79,17 @@ func TestCodingCollectorSplitsT3AndStandaloneAgy(t *testing.T) {
 	if t3.Days[0].TotalTokens != 1460 || t3.Days[0].ReasoningTokens != 12 {
 		t.Fatalf("t3code day tokens mismatch: %+v", t3.Days[0])
 	}
-	// Unpriced Antigravity step marks costComplete=false while Pi cost is preserved.
-	if t3.Days[0].CostComplete || t3.Days[0].APIEquivalentCostUSD != 0.15 {
-		t.Fatalf("t3code cost mismatch: %+v", t3.Days[0])
+	// Priced Antigravity step adds to Pi cost while unpriced worker model keeps costComplete=false.
+	// gemini-4-neon-high: 100*3e-6 + 900*1.5e-7 + 50*1.5e-5 = 0.001185; Pi = 0.15.
+	wantT3Cost := 0.151185
+	if t3.Days[0].CostComplete || math.Abs(t3.Days[0].APIEquivalentCostUSD-wantT3Cost) > 1e-9 {
+		t.Fatalf("t3code cost mismatch: %+v (want ~%.6f)", t3.Days[0], wantT3Cost)
 	}
 
 	ag := got.Usage.Agents[1]
-	if ag.ID != "antigravity" || *ag.SessionCount != 1 || ag.Days[0].TotalTokens != 525 {
+	wantAgCost := 0.0005925
+	if ag.ID != "antigravity" || *ag.SessionCount != 1 || ag.Days[0].TotalTokens != 525 ||
+		!ag.Days[0].CostComplete || math.Abs(ag.Days[0].APIEquivalentCostUSD-wantAgCost) > 1e-9 {
 		t.Fatalf("antigravity mismatch: %+v", ag)
 	}
 
@@ -137,6 +143,7 @@ func TestCodingCollectorPreservesHistoryAfterSessionLogDeletion(t *testing.T) {
 	c1 := newCodingCollector(home)
 	c1.ledgerPath = ledgerPath
 	c1.piLister = nil
+	c1.pricer.onlineURL = ""
 	r1 := c1.collect(context.Background(), now1)
 	if r1 == nil || len(r1.Usage.Agents) != 1 || *r1.Usage.Agents[0].SessionCount != 2 || len(r1.Usage.Agents[0].Days) != 2 {
 		t.Fatalf("round 1 mismatch: %+v", r1)
@@ -149,6 +156,7 @@ func TestCodingCollectorPreservesHistoryAfterSessionLogDeletion(t *testing.T) {
 	c2 := newCodingCollector(home)
 	c2.ledgerPath = ledgerPath
 	c2.piLister = nil
+	c2.pricer.onlineURL = ""
 	r2 := c2.collect(context.Background(), now1.Add(time.Minute))
 	if r2 == nil || len(r2.Usage.Agents) != 1 {
 		t.Fatalf("round 2 missing t3code: %+v", r2)

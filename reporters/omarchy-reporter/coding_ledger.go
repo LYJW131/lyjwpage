@@ -75,7 +75,7 @@ func (c *codingCollector) saveLedgerLocked(l *codingLedger) {
 	_ = os.Rename(tmp, c.ledgerPath)
 }
 
-func summarizeSession(events []tokenEvent, nowMs int64) *persistedSession {
+func summarizeSession(events []tokenEvent, nowMs int64, pricer *codingPricer) *persistedSession {
 	s := &persistedSession{Days: map[string]*persistedSessionDay{}}
 	for _, ev := range events {
 		if ev.tsMs > nowMs+60_000 {
@@ -96,7 +96,15 @@ func summarizeSession(events []tokenEvent, nowMs int64) *persistedSession {
 		if ev.costKnown {
 			d.CostUSD += ev.costUSD
 		} else if ev.totalTokens > 0 {
-			d.CostComplete = false
+			priceModel := ev.model
+			if priceModel == "" {
+				priceModel = ev.pricingModel
+			}
+			if c, ok := pricer.estimate(priceModel, ev.inputTokens, ev.outputTokens, ev.cacheRead, ev.cacheCreation); ok {
+				d.CostUSD += c
+			} else {
+				d.CostComplete = false
+			}
 		}
 		mName := ev.model
 		if mName == "" {
@@ -111,6 +119,25 @@ func summarizeSession(events []tokenEvent, nowMs int64) *persistedSession {
 		}
 	}
 	return s
+}
+
+func backfillSessionCosts(sess *persistedSession, pricer *codingPricer) bool {
+	if sess == nil || pricer == nil {
+		return false
+	}
+	changed := false
+	for _, sd := range sess.Days {
+		if sd == nil || sd.TotalTokens <= 0 || sd.CostUSD > 0 || sd.CostComplete {
+			continue
+		}
+		cost, complete := pricer.estimateDayRow(sd)
+		if cost > 0 || complete {
+			sd.CostUSD = cost
+			sd.CostComplete = complete
+			changed = true
+		}
+	}
+	return changed
 }
 
 func sameSession(a, b *persistedSession) bool {

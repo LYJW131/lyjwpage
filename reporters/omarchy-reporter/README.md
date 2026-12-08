@@ -7,7 +7,7 @@
 | 内容 | 什么时候推 |
 | --- | --- |
 | 前台窗口：应用名、`appId`（Hyprland class）、窗口标题（只报判断放行的，见下）、工作区 | 监听 Hyprland 的事件 socket（`.socket2.sock`），焦点、工作区变化后约 0.3 秒取一次 `j/activewindow`；换了应用或工作区立刻推，只改标题的最多每 `titleInterval` 推一次（终端和 agent 的标题每秒都在转圈） |
-| 心跳与 coding 用量 | 每 `heartbeatInterval` 推一次当前前台状态，并增量扫描本机 T3 Code（Antigravity ACP 的 `transcript.jsonl` 与经 `statev2.sqlite` 认领的 Pi 会话，归 `t3code`）和独立 `agy`（`~/.gemini/antigravity*` 的 `transcript.jsonl`，归 `antigravity`；跳过 `~/.claude/projects` 避免与 `omarchy-otlp` 重算），随信封附上 `codingUsage`、`codingActivity`、`codingTokenBuckets`；各会话的日聚合持久化在 `$XDG_STATE_HOME/lyjwpage/omarchy-coding-ledger.json`（默认 `~/.local/state/lyjwpage/omarchy-coding-ledger.json`），清理旧日志后历史不掉 |
+| 心跳与 coding 用量 | 每 `heartbeatInterval` 推一次当前前台状态，并增量扫描本机 T3 Code（Antigravity ACP 的 `transcript.jsonl` 与经 `statev2.sqlite` 认领的 Pi 会话，归 `t3code`）和独立 `agy`（`~/.gemini/antigravity*` 的 `transcript.jsonl`，归 `antigravity`；跳过 `~/.claude/projects` 避免与 `omarchy-otlp` 重算），随信封附上 `codingUsage`、`codingActivity`、`codingTokenBuckets`；自带费用的 Pi 事件用原生费用，其余按本机 `~/.t3/userdata/usage-model-rates.json` 估算 API 等价费用（无该文件时回退 LiteLLM 在线价目表与内置快照，无公开价模型记 0 并将当天 `costComplete` 标 `false`）；各会话的日聚合持久化在 `$XDG_STATE_HOME/lyjwpage/omarchy-coding-ledger.json`（默认 `~/.local/state/lyjwpage/omarchy-coding-ledger.json`），清理旧日志后历史不掉，旧账本里已删盘且未估价的日行也会按已记模型分布自动补算 |
 | 应用图标 | 随前台窗口一起：`iconHash` 每次都带，`iconObjectKey` 等图标传进 R2 图片桶后才带，传完立刻再推一次 |
 | 没有聚焦窗口 | `desktop: null` |
 
