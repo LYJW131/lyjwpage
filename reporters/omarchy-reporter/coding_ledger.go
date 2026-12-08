@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"math"
 	"os"
 	"path/filepath"
 	"sort"
@@ -18,6 +19,7 @@ type persistedSessionDay struct {
 	TotalTokens         int64            `json:"totalTokens"`
 	CostUSD             float64          `json:"costUSD"`
 	CostComplete        bool             `json:"costComplete"`
+	CostEstimated       bool             `json:"costEstimated,omitempty"`
 	Models              map[string]int64 `json:"models"`
 }
 
@@ -75,8 +77,10 @@ func (c *codingCollector) saveLedgerLocked(l *codingLedger) {
 	_ = os.Rename(tmp, c.ledgerPath)
 }
 
-func summarizeSession(events []tokenEvent, nowMs int64) *persistedSession {
+func summarizeSession(events []tokenEvent, nowMs int64, pricer *codingPricer) *persistedSession {
 	s := &persistedSession{Days: map[string]*persistedSessionDay{}}
+	reportedDays := map[string]bool{}
+	estimatedDays := map[string]bool{}
 	for _, ev := range events {
 		if ev.tsMs > nowMs+60_000 {
 			continue
@@ -95,8 +99,18 @@ func summarizeSession(events []tokenEvent, nowMs int64) *persistedSession {
 		d.TotalTokens += ev.totalTokens
 		if ev.costKnown {
 			d.CostUSD += ev.costUSD
+			reportedDays[dateStr] = true
 		} else if ev.totalTokens > 0 {
-			d.CostComplete = false
+			priceModel := ev.model
+			if priceModel == "" {
+				priceModel = ev.pricingModel
+			}
+			if c, ok := pricer.estimate(priceModel, ev.inputTokens, ev.outputTokens, ev.cacheRead, ev.cacheCreation); ok {
+				d.CostUSD += c
+				estimatedDays[dateStr] = true
+			} else {
+				d.CostComplete = false
+			}
 		}
 		mName := ev.model
 		if mName == "" {
@@ -110,7 +124,37 @@ func summarizeSession(events []tokenEvent, nowMs int64) *persistedSession {
 			}
 		}
 	}
+	for dateStr, d := range s.Days {
+		if estimatedDays[dateStr] && !reportedDays[dateStr] {
+			d.CostEstimated = true
+		}
+	}
 	return s
+}
+
+func backfillSessionCosts(sess *persistedSession, pricer *codingPricer) bool {
+	if sess == nil || pricer == nil {
+		return false
+	}
+	changed := false
+	for _, sd := range sess.Days {
+		if sd == nil || sd.TotalTokens <= 0 || sd.CostComplete {
+			continue
+		}
+		// Never overwrite provider-reported partial costs (e.g. Pi sessions);
+		// only backfill rows with no cost yet or rows whose cost came purely from estimation.
+		if sd.CostUSD > 0 && !sd.CostEstimated {
+			continue
+		}
+		cost, complete := pricer.estimateDayRow(sd)
+		if (cost > 0 || complete) && (math.Abs(cost-sd.CostUSD) > 1e-9 || complete != sd.CostComplete || !sd.CostEstimated) {
+			sd.CostUSD = cost
+			sd.CostComplete = complete
+			sd.CostEstimated = true
+			changed = true
+		}
+	}
+	return changed
 }
 
 func sameSession(a, b *persistedSession) bool {

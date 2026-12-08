@@ -108,6 +108,7 @@ type codingModules struct {
 type tokenEvent struct {
 	tsMs          int64
 	model         string
+	pricingModel  string
 	inputTokens   int64
 	outputTokens  int64
 	cacheRead     int64
@@ -132,6 +133,7 @@ type codingCollector struct {
 	homeDir    string
 	ledgerPath string
 	piLister   func(context.Context, string) []string
+	pricer     *codingPricer
 	mu         sync.Mutex
 	fileCache  map[string]cachedTranscript
 	ledger     *codingLedger
@@ -142,6 +144,7 @@ func newCodingCollector(homeDir string) *codingCollector {
 		homeDir:    homeDir,
 		ledgerPath: codingLedgerPath(homeDir),
 		piLister:   queryT3PiSessionPaths,
+		pricer:     newCodingPricer(homeDir),
 		fileCache:  map[string]cachedTranscript{},
 	}
 }
@@ -301,6 +304,27 @@ func parseAntigravityTranscript(path string) []tokenEvent {
 				break
 			}
 			break
+		}
+	}
+	// Antigravity CHECKPOINT steps omit `model` in transcript.jsonl; inherit the
+	// session's active model for cost estimation without rewriting ev.model.
+	firstModel := ""
+	for i := range events {
+		if events[i].model != "" {
+			firstModel = events[i].model
+			break
+		}
+	}
+	if firstModel != "" {
+		lastModel := ""
+		for i := range events {
+			if events[i].model != "" {
+				lastModel = events[i].model
+			} else if lastModel != "" {
+				events[i].pricingModel = lastModel
+			} else {
+				events[i].pricingModel = firstModel
+			}
 		}
 	}
 	return events
@@ -479,24 +503,33 @@ func (c *codingCollector) collect(ctx context.Context, now time.Time) *codingMod
 		"antigravity": agScans,
 	}
 
+	c.pricer.refresh(ctx, now)
+
 	c.mu.Lock()
 	ledger := c.loadLedgerLocked()
 	dirty := false
 	for _, agentID := range []string{"t3code", "antigravity"} {
 		scans := scansByAgent[agentID]
-		if len(scans) == 0 {
-			continue
-		}
-		if ledger.Agents[agentID] == nil {
+		seenPaths := make(map[string]bool, len(scans))
+		if len(scans) > 0 && ledger.Agents[agentID] == nil {
 			ledger.Agents[agentID] = map[string]*persistedSession{}
 		}
 		for _, sc := range scans {
-			next := summarizeSession(sc.events, nowMs)
+			seenPaths[sc.path] = true
+			next := summarizeSession(sc.events, nowMs, c.pricer)
 			if len(next.Days) == 0 {
 				continue
 			}
 			if !sameSession(ledger.Agents[agentID][sc.path], next) {
 				ledger.Agents[agentID][sc.path] = next
+				dirty = true
+			}
+		}
+		for path, sess := range ledger.Agents[agentID] {
+			if seenPaths[path] {
+				continue
+			}
+			if backfillSessionCosts(sess, c.pricer) {
 				dirty = true
 			}
 		}
