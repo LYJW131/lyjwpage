@@ -100,7 +100,7 @@ cron 每分钟响一次，按登记表（`src/registry.ts`）挑出该跑的任�
 - **`/api/musickit/token`**：给网页播放器按来源签 MusicKit token（`shared/musickit-token.ts#issueMusicKitToken`），
   由默认 `fetch` 直接回、不进缓存，规则见下文「MusicKit 令牌」。
 - **写入时补全**：`Collector.enrichTrack(music, upcomingTracks)` 查当前曲目与队列里接下来几首（`shared/playing-queue.ts#PRELOAD_AHEAD`）的目录、当前曲目的动态封面，每段各自限时
-  （`shared/track-enrichment.ts` 的 `WRITE_BUDGET`），目录与队列并行、动态封面排在目录之后；某段失败或超时只丢那一段、
+  （`shared/track-enrichment.ts` 的 `WRITE_BUDGET`），目录与队列并行、动态封面排在目录之后；播放器上报（`source` 为 `mac` / `omarchy`，即 Ringo）带纯数字目录 `trackId` 时优先按 ID 直查（`shared/apple-music.ts#lookupTrack`，先查 `storefront` 再试 `APPLE_MUSIC_STOREFRONT`，资料库私有 ID 如 `i.xxx` 或查不到时退回搜索）；某段失败或超时只丢那一段、
   打一条带阶段与曲目的 `[enrichment]` warn，记为未知，不抛错。`Collector.followUpTrack(followUp)` 立即返回，
   在 `waitUntil` 里预热歌词，写入时有段没查出的在新的请求状态里按 `RETRY_BUDGET` 整份重查一次（`shared/track-enrichment.ts#followUpEnrichment`），
   查到更多就经 `CORE.commitEnrichmentPatch` 补写（按块合并，见 `shared/track-enrichment.ts#mergeEnrichment`）。

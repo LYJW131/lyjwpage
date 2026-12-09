@@ -58,7 +58,7 @@ test("player otlp: the Mac's real protobuf batch reaches the state core as the p
     { ...command.stored.music, observedAt: 0 },
     {
       source: "mac", state: "stopped", title: "Song 名", artist: "Artist A, Artist B", album: "Album X", trackId: "1440818839",
-      artworkUrl: null, positionMs: 150_000, durationMs: 215_000, repeatOne: false, observedAt: 0,
+      storefront: "us", artworkUrl: null, positionMs: 150_000, durationMs: 215_000, repeatOne: false, observedAt: 0,
     },
   );
   assert.equal(w.calls.enriched.length, 1, "the collector is asked to fill in artwork and links, as for Mac and HomePod");
@@ -120,6 +120,7 @@ test("player otlp: OTLP JSON from Omarchy, int64 as strings, lands as a paused O
   const { music } = command.stored;
   assert.equal(music.source, "omarchy");
   assert.equal(music.state, "paused");
+  assert.equal(music.storefront, undefined);
   assert.equal(music.positionMs, 90_000);
   assert.equal(music.durationMs, 200_000);
   assert.equal(music.repeatOne, true);

@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { trackLookupCacheKey } from "@shared/apple-music";
+import { lookupTrack, trackIdLookupCacheKey, trackLookupCacheKey } from "@shared/apple-music";
+import { installAppleMusicAuth } from "@shared/apple-music-auth";
 import { installAppleCache } from "@shared/apple-cache";
 import { lyricsCacheKey } from "@shared/lyrics";
 import { motionArtworkCacheKey } from "@shared/motion-artwork";
@@ -210,4 +211,183 @@ test("超长歌名的目录缓存键不超过 KV 键长", () => {
   const long = trackLookupCacheKey(music("长".repeat(400)));
   assert.ok(new TextEncoder().encode(`lyjwpage:${long}`).length < 512);
   assert.notEqual(long, trackLookupCacheKey(music("长".repeat(401))));
+});
+
+function installTestAuth(t: { after: (fn: () => void) => void }) {
+  installAppleMusicAuth({
+    developerToken: async () => "dev-token",
+    credentials: async () => ({ ok: true, credentials: { musicUserToken: "user-token", receivedAt: 0 } }),
+  });
+  t.after(() => installAppleMusicAuth(null));
+}
+
+function jsonReply(body: unknown, status = 200): Response {
+  return new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
+}
+
+test("Ringo 上报优先按 trackId + storefront 直查目录，不走搜索且不带 Music-User-Token", async (t) => {
+  const kv = new TtlKv();
+  installAppleCache(() => kv);
+  t.after(() => installAppleCache(null));
+  installTestAuth(t);
+  const requests: Array<{ url: string; headers: Headers }> = [];
+  const original = globalThis.fetch;
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = String(input);
+    const headers = new Headers(init?.headers);
+    requests.push({ url, headers });
+    return jsonReply({
+      data: [{
+        id: "1440818839",
+        relationships: { albums: { data: [{ id: "1440818584" }] } },
+        attributes: {
+          name: "Song",
+          artistName: "Artist",
+          albumName: "Album",
+          url: "https://music.apple.com/us/album/song/1440818584?i=1440818839",
+          artwork: { url: "https://art/{w}x{h}.jpg" },
+          hasLyrics: true,
+        },
+      }],
+    });
+  }) as typeof fetch;
+  t.after(() => { globalThis.fetch = original; });
+
+  const ringoTrack = music("Song", { source: "mac", trackId: "1440818839", storefront: "us" });
+  const first = await withRequestState(() => lookupTrack(ringoTrack));
+  assert.deepEqual(first, {
+    link: "https://music.apple.com/us/album/song/1440818584?i=1440818839",
+    artwork: "https://art/{w}x{h}.jpg",
+    id: "1440818584",
+    songId: "1440818839",
+    hasLyrics: true,
+  });
+  assert.equal(requests.length, 1);
+  assert.equal(requests[0]!.url, "https://api.music.apple.com/v1/catalog/us/songs?ids=1440818839&relate=albums");
+  assert.equal(requests[0]!.headers.get("authorization"), "Bearer dev-token");
+  assert.equal(requests[0]!.headers.get("music-user-token"), null);
+  assert.equal(kv.values.has(`lyjwpage:${trackIdLookupCacheKey("1440818839", "us")}`), true);
+
+  const second = await withRequestState(() => lookupTrack(ringoTrack));
+  assert.deepEqual(second, first);
+  assert.equal(requests.length, 1, "ID 查到的结果命中 KV 缓存，不再出网");
+});
+
+test("Ringo 无 storefront 且跨区 ID 查不到时，缓存未命中并退回搜索兜底", async (t) => {
+  const kv = new TtlKv();
+  installAppleCache(() => kv);
+  t.after(() => installAppleCache(null));
+  installTestAuth(t);
+  const urls: string[] = [];
+  const original = globalThis.fetch;
+  globalThis.fetch = (async (input: RequestInfo | URL) => {
+    const url = String(input);
+    urls.push(url);
+    if (url.includes("/songs?ids=")) return jsonReply({ data: [] });
+    return jsonReply({
+      results: {
+        songs: {
+          data: [{
+            id: "2001",
+            relationships: { albums: { data: [{ id: "2000" }] } },
+            attributes: {
+              name: "Song",
+              artistName: "Artist",
+              albumName: "Album",
+              url: "https://music.apple.com/cn/album/song/2000?i=2001",
+              artwork: { url: "https://art/cn.jpg" },
+              hasLyrics: true,
+            },
+          }],
+        },
+      },
+    });
+  }) as typeof fetch;
+  t.after(() => { globalThis.fetch = original; });
+
+  const result = await withRequestState(() => lookupTrack(music("Song", { source: "omarchy", trackId: "9999999999" })));
+  assert.equal(result.songId, "2001");
+  assert.equal(result.id, "2000");
+  assert.equal(result.link, "https://music.apple.com/cn/album/song/2000?i=2001");
+  assert.equal(urls[0], "https://api.music.apple.com/v1/catalog/cn/songs?ids=9999999999&relate=albums");
+  assert.match(urls[1] ?? "", /\/v1\/catalog\/cn\/search\?/);
+  assert.equal(kv.values.has(`lyjwpage:${trackIdLookupCacheKey("9999999999", "cn")}`), true);
+});
+
+test("Ringo 指定店面 404 时继续试默认店面 ID，仍无则退回搜索", async (t) => {
+  const kv = new TtlKv();
+  installAppleCache(() => kv);
+  t.after(() => installAppleCache(null));
+  installTestAuth(t);
+  const urls: string[] = [];
+  const original = globalThis.fetch;
+  globalThis.fetch = (async (input: RequestInfo | URL) => {
+    const url = String(input);
+    urls.push(url);
+    if (url.includes("/catalog/jp/songs?ids=")) return jsonReply({}, 404);
+    if (url.includes("/catalog/cn/songs?ids=")) {
+      return jsonReply({
+        data: [{
+          id: "1440818839",
+          attributes: {
+            url: "https://music.apple.com/cn/album/song/1440818584?i=1440818839",
+            artwork: { url: "https://art/cn.jpg" },
+            hasLyrics: false,
+          },
+        }],
+      });
+    }
+    throw new Error(`unexpected url: ${url}`);
+  }) as typeof fetch;
+  t.after(() => { globalThis.fetch = original; });
+
+  const result = await withRequestState(() => lookupTrack(music("Song", { source: "mac", trackId: "1440818839", storefront: "jp" })));
+  assert.deepEqual(urls, [
+    "https://api.music.apple.com/v1/catalog/jp/songs?ids=1440818839&relate=albums",
+    "https://api.music.apple.com/v1/catalog/cn/songs?ids=1440818839&relate=albums",
+  ]);
+  assert.equal(result.songId, "1440818839");
+  assert.equal(result.id, "1440818584", "关系缺失时从链接兜底解出专辑 ID");
+});
+
+test("Ringo 资料库私有 ID（i.xxx）与 Mac Hub / HomePod 上报均不走目录 ID 直查，直接走搜索", async (t) => {
+  const kv = new TtlKv();
+  installAppleCache(() => kv);
+  t.after(() => installAppleCache(null));
+  installTestAuth(t);
+  const urls: string[] = [];
+  const original = globalThis.fetch;
+  globalThis.fetch = (async (input: RequestInfo | URL) => {
+    urls.push(String(input));
+    return jsonReply({ results: { songs: { data: [] } } });
+  }) as typeof fetch;
+  t.after(() => { globalThis.fetch = original; });
+
+  await withRequestState(() => lookupTrack(music("Upload", { source: "omarchy", trackId: "i.abc123" })));
+  await withRequestState(() => lookupTrack(music("MacSong", { source: "apple-music", trackId: "1440818839" })));
+  await withRequestState(() => lookupTrack(music("HomePodSong", { source: "homepod", trackId: "1440818839" })));
+  assert.ok(urls.length > 0);
+  assert.equal(urls.some((url) => url.includes("/songs?ids=")), false);
+});
+
+test("ID 直查遇上游 500 时抛错不缓存也不静默退回搜索，交给重查机制", async (t) => {
+  const kv = new TtlKv();
+  installAppleCache(() => kv);
+  t.after(() => installAppleCache(null));
+  installTestAuth(t);
+  const urls: string[] = [];
+  const original = globalThis.fetch;
+  globalThis.fetch = (async (input: RequestInfo | URL) => {
+    urls.push(String(input));
+    return jsonReply({ error: "upstream" }, 500);
+  }) as typeof fetch;
+  t.after(() => { globalThis.fetch = original; });
+  captureWarnings(t);
+
+  const { enrichTrackOutcome } = await import("@shared/track-enrichment");
+  const outcome = await withRequestState(() => enrichTrackOutcome(music("Song", { source: "mac", trackId: "1440818839", storefront: "us" })));
+  assert.equal(outcome?.catalogKnown, false);
+  assert.equal(outcome?.enrichment.songId, null);
+  assert.deepEqual(urls, ["https://api.music.apple.com/v1/catalog/us/songs?ids=1440818839&relate=albums"]);
+  assert.equal(kv.writes, 0);
 });

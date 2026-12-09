@@ -288,8 +288,8 @@ Mac 上的填 `https://ingest.homepage.lyjw.llc/api/ingest/mac/otlp`，请求头
 请求头写成 `CF-Access-Client-Id=<id>,CF-Access-Client-Secret=<secret>`，由 Access 在边缘核对，不收 Bearer。
 
 解码在 `shared/ingest/otlp-logs.ts`（protobuf 与 OTLP JSON），收敛在 `shared/ingest/player.ts#preparePlayerEvents`：一批里时刻最晚的那条
-决定此刻的状态（开始、跳转是在放，因暂停结束是暂停，其余结束是停下），交给状态核心的播放器那一格（见
-[core](../core/README.md)），和 HomePod 一样先请采集 Worker 补全；不是这三种事件、缺曲目 id 或时刻的记录跳过，只记一行警告。
+决定此刻的状态（开始、跳转是在放，因暂停结束是暂停，其余结束是停下），并从 `music.track.url`（非空时）提取店面代码放到 `storefront`，交给状态核心的播放器那一格（见
+[core](../core/README.md)），先请采集 Worker 按目录 ID 优先补全；不是这三种事件、缺曲目 id 或时刻的记录跳过，只记一行警告。
 状态核心收下后，每条事件在 `waitUntil` 里归档进 D1 `listening_events`（迁移 `0012_listening_events.sql`）：常用的曲目、艺人、专辑、时长、
 位置、听了多久单列，全部属性原样存成 JSON，主键按来源与事件自身的时刻、名称、曲目，exporter 重发不重复。
 
