@@ -64,3 +64,23 @@ test("cached：Storage 里被删掉后重新走 loader", async () => {
   await storage.remove(key("cache", "c-del"));
   assert.deepEqual(await cached("c-del", 60_000, loader), { n: 2 });
 });
+
+test("cached：按返回值动态决定 TTL", async (t) => {
+  installTestStorage(new FakeStorage());
+  t.mock.timers.enable({ apis: ["Date"], now: 1_000_000 });
+  let calls = 0;
+  const ttl = (value: string) => (value ? 60_000 : 2_000);
+
+  assert.equal(await cached("c-dyn", ttl, async () => { calls += 1; return ""; }), "");
+  t.mock.timers.tick(1_000);
+  assert.equal(await cached("c-dyn", ttl, async () => { calls += 1; return "late"; }), "");
+  assert.equal(calls, 1);
+
+  t.mock.timers.tick(1_500);
+  assert.equal(await cached("c-dyn", ttl, async () => { calls += 1; return "ok"; }), "ok");
+  assert.equal(calls, 2);
+
+  t.mock.timers.tick(30_000);
+  assert.equal(await cached("c-dyn", ttl, async () => { calls += 1; return "newer"; }), "ok");
+  assert.equal(calls, 2);
+});
