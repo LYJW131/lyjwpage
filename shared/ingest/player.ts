@@ -1,3 +1,4 @@
+import { appleMusicUrlStorefront } from "@shared/motion-artwork-url";
 import type { PlayerDevice, StoredPlayer } from "@shared/player-store";
 import type { LocalNowPlaying } from "@shared/types";
 
@@ -72,6 +73,7 @@ export function preparePlayerEvents(records: OtlpLogRecord[], device: PlayerDevi
   const events = records.map(playerEvent).filter((event): event is PlayerEvent => event !== null);
   if (!events.length) return null;
   const latest = events.reduce((last, event) => (BigInt(event.timeUnixNano) >= BigInt(last.timeUnixNano) ? event : last));
+  const storefront = appleMusicUrlStorefront(str(latest.attributes["music.track.url"]));
   const music: LocalNowPlaying = {
     source: device,
     state: stateOf(latest),
@@ -79,6 +81,7 @@ export function preparePlayerEvents(records: OtlpLogRecord[], device: PlayerDevi
     artist: latest.artistName,
     album: latest.albumName,
     trackId: latest.trackId,
+    ...(storefront ? { storefront } : {}),
     artworkUrl: null,
     positionMs: Math.max(0, latest.positionMs ?? 0),
     durationMs: Math.max(0, latest.durationMs ?? 0),
