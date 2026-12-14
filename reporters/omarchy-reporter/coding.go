@@ -126,19 +126,21 @@ type cachedTranscript struct {
 }
 
 // codingCollector incrementally scans local T3 Code (Antigravity ACP, T3-claimed Pi,
-// and T3-claimed Codex), standalone Antigravity (`agy`), and standalone Codex JSONL
-// transcripts without touching ~/.claude/projects (already covered by omarchy-otlp),
-// persisting per-session aggregates so deleting old session logs on disk never drops
-// previously reported totals.
+// Codex, and Devin CLI), standalone Antigravity (`agy`), standalone Codex, and
+// standalone Devin CLI transcripts without touching ~/.claude/projects (already covered
+// by omarchy-otlp), persisting per-session aggregates so deleting old session logs on
+// disk never drops previously reported totals.
 type codingCollector struct {
 	homeDir     string
 	ledgerPath  string
 	piLister    func(context.Context, string) []string
 	codexLister func(context.Context, string) map[string]bool
+	devinLister func(context.Context, string) map[string]bool
 	pricer      *codingPricer
 	mu          sync.Mutex
 	fileCache   map[string]cachedTranscript
 	codexCache  map[string]cachedCodexTranscript
+	devinCache  *cachedDevinDB
 	ledger      *codingLedger
 }
 
@@ -148,6 +150,7 @@ func newCodingCollector(homeDir string) *codingCollector {
 		ledgerPath:  codingLedgerPath(homeDir),
 		piLister:    queryT3PiSessionPaths,
 		codexLister: queryT3CodexSessionIDs,
+		devinLister: queryT3DevinSessionIDs,
 		pricer:      newCodingPricer(homeDir),
 		fileCache:   map[string]cachedTranscript{},
 		codexCache:  map[string]cachedCodexTranscript{},
@@ -495,10 +498,12 @@ func (c *codingCollector) collect(ctx context.Context, now time.Time) *codingMod
 		}
 	}
 
-	// 2. Codex rollouts (~/.codex/sessions + ~/.codex/archived_sessions) split between
-	// T3 Code (driver='codex' in statev2.sqlite or originator="T3 Code") and standalone Codex.
+	// 2. Codex rollouts (~/.codex/sessions + ~/.codex/archived_sessions) and Devin CLI
+	// sessions (~/.local/share/devin/cli/sessions.db), split between T3 Code and standalone.
 	t3CodexScans, codexScans := c.scanCodexSessions(ctx)
 	t3Scans = append(t3Scans, t3CodexScans...)
+	t3DevinScans, devinScans := c.scanDevinSessions(ctx)
+	t3Scans = append(t3Scans, t3DevinScans...)
 
 	// 3. Standalone Antigravity (`agy`) — physically isolated from T3's --gemini-dir
 	var agScans []sessionScan
@@ -516,11 +521,12 @@ func (c *codingCollector) collect(ctx context.Context, now time.Time) *codingMod
 		}
 	}
 
-	agentIDs := []string{"t3code", "antigravity", "codex"}
+	agentIDs := []string{"t3code", "antigravity", "codex", "devin"}
 	scansByAgent := map[string][]sessionScan{
 		"t3code":      t3Scans,
 		"antigravity": agScans,
 		"codex":       codexScans,
+		"devin":       devinScans,
 	}
 
 	c.pricer.refresh(ctx, now)
