@@ -118,6 +118,18 @@ var fallbackModelPrices = map[string]modelPrice{
 			{threshold: 272_000, rates: tokenRates{input: 1.6e-5, output: 6e-5, cacheRead: 8e-7, cacheWrite: 2e-5}},
 		},
 	},
+	"gpt-6.3-astra": {
+		base: tokenRates{input: 8e-6, output: 4e-5, cacheRead: 4e-7, cacheWrite: 1e-5},
+		tiers: []contextTier{
+			{threshold: 272_000, rates: tokenRates{input: 1.6e-5, output: 6e-5, cacheRead: 8e-7, cacheWrite: 2e-5}},
+		},
+	},
+	"gpt-6.2-sol": {
+		base: tokenRates{input: 2e-6, output: 1e-5, cacheRead: 1e-7, cacheWrite: 2.5e-6},
+		tiers: []contextTier{
+			{threshold: 272_000, rates: tokenRates{input: 4e-6, output: 1.5e-5, cacheRead: 2e-7, cacheWrite: 5e-6}},
+		},
+	},
 }
 
 func (p *codingPricer) refresh(ctx context.Context, now time.Time) {

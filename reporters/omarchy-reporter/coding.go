@@ -125,27 +125,32 @@ type cachedTranscript struct {
 	events  []tokenEvent
 }
 
-// codingCollector incrementally scans local T3 Code (Antigravity ACP + T3-claimed Pi)
-// and standalone Antigravity (`agy`) JSONL transcripts without touching ~/.claude/projects
-// (already covered by omarchy-otlp), persisting per-session aggregates so deleting old
-// session logs on disk never drops previously reported totals.
+// codingCollector incrementally scans local T3 Code (Antigravity ACP, T3-claimed Pi,
+// and T3-claimed Codex), standalone Antigravity (`agy`), and standalone Codex JSONL
+// transcripts without touching ~/.claude/projects (already covered by omarchy-otlp),
+// persisting per-session aggregates so deleting old session logs on disk never drops
+// previously reported totals.
 type codingCollector struct {
-	homeDir    string
-	ledgerPath string
-	piLister   func(context.Context, string) []string
-	pricer     *codingPricer
-	mu         sync.Mutex
-	fileCache  map[string]cachedTranscript
-	ledger     *codingLedger
+	homeDir     string
+	ledgerPath  string
+	piLister    func(context.Context, string) []string
+	codexLister func(context.Context, string) map[string]bool
+	pricer      *codingPricer
+	mu          sync.Mutex
+	fileCache   map[string]cachedTranscript
+	codexCache  map[string]cachedCodexTranscript
+	ledger      *codingLedger
 }
 
 func newCodingCollector(homeDir string) *codingCollector {
 	return &codingCollector{
-		homeDir:    homeDir,
-		ledgerPath: codingLedgerPath(homeDir),
-		piLister:   queryT3PiSessionPaths,
-		pricer:     newCodingPricer(homeDir),
-		fileCache:  map[string]cachedTranscript{},
+		homeDir:     homeDir,
+		ledgerPath:  codingLedgerPath(homeDir),
+		piLister:    queryT3PiSessionPaths,
+		codexLister: queryT3CodexSessionIDs,
+		pricer:      newCodingPricer(homeDir),
+		fileCache:   map[string]cachedTranscript{},
+		codexCache:  map[string]cachedCodexTranscript{},
 	}
 }
 
@@ -451,8 +456,16 @@ func (c *codingCollector) readCached(path string, parser func(string) []tokenEve
 }
 
 type sessionScan struct {
+	key    string
 	path   string
 	events []tokenEvent
+}
+
+func (s sessionScan) ledgerKey() string {
+	if s.key != "" {
+		return s.key
+	}
+	return s.path
 }
 
 func (c *codingCollector) collect(ctx context.Context, now time.Time) *codingModules {
@@ -482,7 +495,12 @@ func (c *codingCollector) collect(ctx context.Context, now time.Time) *codingMod
 		}
 	}
 
-	// 2. Standalone Antigravity (`agy`) — physically isolated from T3's --gemini-dir
+	// 2. Codex rollouts (~/.codex/sessions + ~/.codex/archived_sessions) split between
+	// T3 Code (driver='codex' in statev2.sqlite or originator="T3 Code") and standalone Codex.
+	t3CodexScans, codexScans := c.scanCodexSessions(ctx)
+	t3Scans = append(t3Scans, t3CodexScans...)
+
+	// 3. Standalone Antigravity (`agy`) — physically isolated from T3's --gemini-dir
 	var agScans []sessionScan
 	agGlobs := []string{
 		filepath.Join(c.homeDir, ".gemini", "antigravity", "brain", "*", ".system_generated", "logs", "transcript.jsonl"),
@@ -498,9 +516,11 @@ func (c *codingCollector) collect(ctx context.Context, now time.Time) *codingMod
 		}
 	}
 
+	agentIDs := []string{"t3code", "antigravity", "codex"}
 	scansByAgent := map[string][]sessionScan{
 		"t3code":      t3Scans,
 		"antigravity": agScans,
+		"codex":       codexScans,
 	}
 
 	c.pricer.refresh(ctx, now)
@@ -508,25 +528,26 @@ func (c *codingCollector) collect(ctx context.Context, now time.Time) *codingMod
 	c.mu.Lock()
 	ledger := c.loadLedgerLocked()
 	dirty := false
-	for _, agentID := range []string{"t3code", "antigravity"} {
+	for _, agentID := range agentIDs {
 		scans := scansByAgent[agentID]
-		seenPaths := make(map[string]bool, len(scans))
+		seenKeys := make(map[string]bool, len(scans))
 		if len(scans) > 0 && ledger.Agents[agentID] == nil {
 			ledger.Agents[agentID] = map[string]*persistedSession{}
 		}
 		for _, sc := range scans {
-			seenPaths[sc.path] = true
+			k := sc.ledgerKey()
+			seenKeys[k] = true
 			next := summarizeSession(sc.events, nowMs, c.pricer)
 			if len(next.Days) == 0 {
 				continue
 			}
-			if !sameSession(ledger.Agents[agentID][sc.path], next) {
-				ledger.Agents[agentID][sc.path] = next
+			if !sameSession(ledger.Agents[agentID][k], next) {
+				ledger.Agents[agentID][k] = next
 				dirty = true
 			}
 		}
-		for path, sess := range ledger.Agents[agentID] {
-			if seenPaths[path] {
+		for k, sess := range ledger.Agents[agentID] {
+			if seenKeys[k] {
 				continue
 			}
 			if backfillSessionCosts(sess, c.pricer) {
@@ -539,7 +560,7 @@ func (c *codingCollector) collect(ctx context.Context, now time.Time) *codingMod
 	}
 
 	agentOrder := []string{}
-	for _, id := range []string{"t3code", "antigravity"} {
+	for _, id := range agentIDs {
 		if len(ledger.Agents[id]) > 0 {
 			agentOrder = append(agentOrder, id)
 		}
