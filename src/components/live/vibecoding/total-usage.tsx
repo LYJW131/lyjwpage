@@ -5,6 +5,7 @@ import NumberFlow from "@/components/ui/number-flow";
 import { ModelProviderIcon, RankMark } from "@/components/live/vibecoding/marks";
 import { FlowDash } from "@/components/ui/flow-dash";
 import { describeCodingSources, type CodingSourceNote } from "@/lib/coding-agents";
+import { formatModelName } from "@/lib/model-name";
 import type { CodingUsagePayload, CodingUsageTotals } from "@shared/types";
 import { cn } from "@/lib/utils";
 
@@ -26,32 +27,6 @@ const TOKEN_SEGMENTS = [
     color: "oklch(0.65 0.18 315)",
   },
 ] as const;
-
-function capitalize(part: string) {
-  return part ? `${part[0].toUpperCase()}${part.slice(1)}` : part;
-}
-
-const MODEL_NAME_ACRONYMS = new Set(["swe", "glm", "oss"]);
-
-export function formatModelName(model: string) {
-  if (!model) return model;
-  const claude = /^claude-([a-z]+)-(\d+)(?:-(\d+))?$/i.exec(model);
-  if (claude) {
-    const [, family, major, minor] = claude;
-    return `Claude ${capitalize(family)} ${major}${minor ? `.${minor}` : ""}`;
-  }
-  const gpt = /^gpt-(\d+(?:\.\d+)?)(?:-(.+))?$/i.exec(model);
-  if (gpt) {
-    const [, version, variant] = gpt;
-    const suffix = variant ? ` ${variant.split("-").map(capitalize).join(" ")}` : "";
-    return `GPT ${version}${suffix}`;
-  }
-  return model
-    .split("-")
-    .map((part) => (MODEL_NAME_ACRONYMS.has(part.toLowerCase()) ? part.toUpperCase() : capitalize(part)))
-    .join(" ")
-    .replace(/\b([A-Z]{2,}) (\d)/, "$1-$2");
-}
 
 export function SourceIssue({ failing, hasValue }: { failing: CodingSourceNote[]; hasValue: boolean }) {
   if (failing.length === 0) return null;

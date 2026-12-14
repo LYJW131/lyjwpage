@@ -5,10 +5,11 @@ import { useState, type ReactNode } from "react";
 
 import { kiloMega } from "@/components/live/vibecoding/agent-panel";
 import { ActiveBadge, FeaturedMark, ModelProviderIcon } from "@/components/live/vibecoding/marks";
-import { SourceIssue, formatModelName } from "@/components/live/vibecoding/total-usage";
+import { SourceIssue } from "@/components/live/vibecoding/total-usage";
 import { useAgentActive, type FirstFrameClocks } from "@/components/live/vibecoding/use-agent-active";
 import { FlowDash } from "@/components/ui/flow-dash";
 import { codingSourceHealth, describeCodingSources, type CodingAgentRow } from "@/lib/coding-agents";
+import { formatModelName } from "@/lib/model-name";
 import type { CodingUsageAgentDay, CodingUsageAgentModel } from "@shared/types";
 import { cn } from "@/lib/utils";
 
