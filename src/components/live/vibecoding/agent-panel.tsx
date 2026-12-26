@@ -94,6 +94,7 @@ export function AgentPanel({
       ? { key: item.key, title: item.title, limit: item.limit, cap: item.cap }
       : { key: item.key, title: item.title, limit: null, reason: item.reason },
   );
+  // 布局高度改了要重量 src/lib/readme-card-heights.ts#FEATURED_AGENT_PANEL_PX，README 卡按它算高度。
   return (
     <div className="grid min-w-0 gap-5 p-4 lg:p-5">
       <div className="flex items-center justify-between gap-3">

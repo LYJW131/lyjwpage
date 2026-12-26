@@ -30,7 +30,7 @@ export async function remove(k: string) {
 
 export async function cached<T>(
   k: string,
-  ttlMs: number,
+  ttlMs: number | ((value: T) => number),
   loader: () => Promise<T>,
 ): Promise<T> {
   const [hit, failure] = await Promise.all([
@@ -46,7 +46,7 @@ export async function cached<T>(
   const promise = (async () => {
     try {
       const value = await loader();
-      await put(k, value, ttlMs);
+      await put(k, value, typeof ttlMs === "function" ? ttlMs(value) : ttlMs);
       return value;
     } catch (error) {
       const err = error instanceof Error ? error : new Error(String(error));

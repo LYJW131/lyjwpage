@@ -7,6 +7,7 @@ const codingModels = await import("../../../shared/coding-models.ts");
 const ingest = await import("../../../shared/ingest/agents.ts");
 
 const { bucketStart, MAX_DAY_MODELS, MAX_WINDOW_ROWS, OVERFLOW_MODEL } = await import("../dist/coding-usage.js");
+const { rowFromAntigravityFixture } = await import("../dist/providers/antigravity.js");
 const { recentPayload, recentReports } = await import("../dist/cursor-now.js");
 const {
   aggregateEvents,
@@ -259,4 +260,51 @@ test("上限确实是站点卡着的：MAX_DAY_MODELS 与 MAX_WINDOW_ROWS 和站
 
 test("并出来的占位行名是站点隐藏名单里的名字：视图不当模型名展示、不进排名", () => {
   assert.equal(codingModels.isVisibleCodingModel(OVERFLOW_MODEL), false);
+});
+
+test("Antigravity 多账号限额行过站点 /api/ingest/agents 校验并保留 accounts", () => {
+  const agyRow = rowFromAntigravityFixture({
+    accounts: [
+      {
+        id: "ultra",
+        planLabel: "Google AI Ultra",
+        body: {
+          status: "SUCCESS",
+          command: {
+            name: "usage",
+            data: {
+              groups: [
+                {
+                  name: "Gemini Models",
+                  buckets: [
+                    { window: "weekly", reset_time: "2026-12-08T06:34:44Z", remaining_fraction: 0.61 },
+                    { window: "5h", reset_time: "2026-12-02T03:52:11Z", remaining_fraction: 0.94 },
+                  ],
+                },
+              ],
+            },
+          },
+        },
+      },
+      {
+        id: "default",
+        planLabel: "Google AI Pro",
+        limitsError: "Antigravity session expired",
+      },
+    ],
+  });
+  const envelope = wire({
+    collectedAt: new Date(NOW).toISOString(),
+    agents: [agyRow],
+    reporter: { commit: null, pushes: 1, rttMs: 80, start: NOW - 60_000, end: NOW },
+  });
+  const prepared = ingest.prepareAgentLimits(envelope, NOW);
+  assert.deepEqual(prepared.rejected, []);
+  const parsed = prepared.limits?.agents[0];
+  assert.equal(parsed?.id, "antigravity");
+  assert.equal(parsed?.accounts?.length, 2);
+  assert.equal(parsed?.accounts?.[0]?.id, "ultra");
+  assert.equal(parsed?.accounts?.[0]?.plan?.label, "Google AI Ultra");
+  assert.equal(parsed?.accounts?.[1]?.id, "default");
+  assert.equal(parsed?.accounts?.[1]?.limitsError, "Antigravity session expired");
 });

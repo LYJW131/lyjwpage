@@ -6,6 +6,7 @@ import { AgentPanel } from "@/components/live/vibecoding/agent-panel";
 import { CompactAgents } from "@/components/live/vibecoding/compact-agents";
 import { useWeeklyForecast } from "@/components/live/vibecoding/limit-forecast-panel";
 import { weeklyLimit } from "@/components/live/vibecoding/limits";
+import { T3HeroPanel } from "@/components/live/vibecoding/t3-hero-panel";
 import { TotalUsage } from "@/components/live/vibecoding/total-usage";
 import type { FirstFrameClocks } from "@/components/live/vibecoding/use-agent-active";
 import { Card } from "@/components/ui/card";
@@ -89,20 +90,30 @@ export function VibeCodingCard({
               Waiting for usage reports
             </div>
           )}
-          {rows.filter((row) => row.row === "featured").map((row) => (
-            <AgentPanel
-              key={row.id}
-              row={row}
-              macDeclaredOffline={macDeclaredOffline}
-              clocks={clocks}
-              today={today}
-              forecast={row.id === "claude" ? weekly.forecast : null}
-              newWeek={row.id === "claude" && weekly.newWeek}
-              timeZone={weekly.timeZone}
-              now={weekly.now}
-              resetCards={row.id === "claude" ? (limits?.claudeResetCards ?? null) : null}
-            />
-          ))}
+          {rows.filter((row) => row.row === "featured").map((row) =>
+            row.id === "t3code" ? (
+              <T3HeroPanel
+                key={row.id}
+                row={row}
+                macDeclaredOffline={macDeclaredOffline}
+                clocks={clocks}
+                today={today}
+              />
+            ) : (
+              <AgentPanel
+                key={row.id}
+                row={row}
+                macDeclaredOffline={macDeclaredOffline}
+                clocks={clocks}
+                today={today}
+                forecast={row.id === "claude" ? weekly.forecast : null}
+                newWeek={row.id === "claude" && weekly.newWeek}
+                timeZone={weekly.timeZone}
+                now={weekly.now}
+                resetCards={row.id === "claude" ? (limits?.claudeResetCards ?? null) : null}
+              />
+            ),
+          )}
           <CompactAgents
             rows={rows.filter((row) => row.row === "compact")}
             macDeclaredOffline={macDeclaredOffline}

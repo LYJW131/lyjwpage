@@ -1,0 +1,72 @@
+{
+  "ok": true,
+  "updatedAt": "$now-60000",
+  "servedAt": "$now",
+  "data": {
+    "agents": {
+      "antigravity": {
+        "plan": { "tier": "Google AI Ultra", "label": "Google AI Ultra" },
+        "limits": [
+          { "key": "antigravity.primary", "label": "Gemini Weekly", "group": null, "windowMinutes": 10080, "usedPercent": 38.8, "resetsAt": 1796711684 },
+          { "key": "antigravity.secondary", "label": "Gemini 5h", "group": null, "windowMinutes": 300, "usedPercent": 5.7, "resetsAt": 1796183531 },
+          { "key": "antigravity.tertiary", "label": "Claude & GPT Weekly", "group": null, "windowMinutes": 10080, "usedPercent": 5.2, "resetsAt": 1796661660 },
+          { "key": "antigravity.quaternary", "label": "Claude & GPT 5h", "group": null, "windowMinutes": 300, "usedPercent": 0, "resetsAt": null }
+        ],
+        "limitsError": null,
+        "accounts": [
+          {
+            "id": "ultra",
+            "label": "Google AI Ultra",
+            "plan": { "tier": "Google AI Ultra", "label": "Google AI Ultra" },
+            "limits": [
+              { "key": "antigravity.primary", "label": "Gemini Weekly", "group": null, "windowMinutes": 10080, "usedPercent": 38.8, "resetsAt": 1796711684 },
+              { "key": "antigravity.secondary", "label": "Gemini 5h", "group": null, "windowMinutes": 300, "usedPercent": 5.7, "resetsAt": 1796183531 },
+              { "key": "antigravity.tertiary", "label": "Claude & GPT Weekly", "group": null, "windowMinutes": 10080, "usedPercent": 5.2, "resetsAt": 1796661660 },
+              { "key": "antigravity.quaternary", "label": "Claude & GPT 5h", "group": null, "windowMinutes": 300, "usedPercent": 0, "resetsAt": null }
+            ],
+            "limitsError": null
+          },
+          {
+            "id": "default",
+            "label": "Google AI Pro",
+            "plan": { "tier": "Google AI Pro", "label": "Google AI Pro" },
+            "limits": [
+              { "key": "antigravity.primary", "label": "Gemini Weekly", "group": null, "windowMinutes": 10080, "usedPercent": 0, "resetsAt": 1796770930 },
+              { "key": "antigravity.secondary", "label": "Gemini 5h", "group": null, "windowMinutes": 300, "usedPercent": 0, "resetsAt": 1796184130 },
+              { "key": "antigravity.tertiary", "label": "Claude & GPT Weekly", "group": null, "windowMinutes": 10080, "usedPercent": 100, "resetsAt": 1796518446 },
+              { "key": "antigravity.quaternary", "label": "Claude & GPT 5h", "group": null, "windowMinutes": 300, "usedPercent": 0, "resetsAt": null }
+            ],
+            "limitsError": null
+          }
+        ],
+        "updatedAt": "$now-60000"
+      },
+      "codex": {
+        "plan": { "tier": "plus", "label": "Plus" },
+        "limits": [
+          { "key": "codex.primary", "label": null, "group": "session", "windowMinutes": 300, "usedPercent": 68, "resetsAt": 1796177622 },
+          { "key": "codex.secondary", "label": null, "group": "weekly", "windowMinutes": 10080, "usedPercent": 11, "resetsAt": 1796764422 }
+        ],
+        "limitsError": null,
+        "updatedAt": "$now-60000"
+      },
+      "devin": {
+        "plan": { "tier": "Pro", "label": "Pro" },
+        "limits": [
+          { "key": "devin.primary", "label": "Daily", "group": null, "windowMinutes": 1440, "usedPercent": 55, "resetsAt": 1796198400 },
+          { "key": "devin.secondary", "label": "Weekly", "group": null, "windowMinutes": 10080, "usedPercent": 61, "resetsAt": 1796544000 }
+        ],
+        "limitsError": null,
+        "updatedAt": "$now-60000"
+      },
+      "cursor": {
+        "plan": { "tier": "Premium", "label": "Premium" },
+        "limits": [
+          { "key": "cursor.primary", "label": "Included", "group": null, "windowMinutes": 10080, "usedPercent": 1.4, "resetsAt": 1796209807 }
+        ],
+        "limitsError": null,
+        "updatedAt": "$now-60000"
+      }
+    }
+  }
+}

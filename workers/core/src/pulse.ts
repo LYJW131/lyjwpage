@@ -295,6 +295,7 @@ export async function getPulseStatus(now: number = Date.now()): Promise<PulsePay
     .listRange(codingObservationsKey(), -TAIL.coding, -1)
     .listRange(cursorObservationsKey(), -TAIL.cursor, -1)
     .get(codingBucketsKey("mac"))
+    .get(codingBucketsKey("omarchy"))
     .get(codingBucketsKey("agents"))
     .get(codingBucketsKey("agents-otlp"))
     .get(codingBucketsKey("mac-otlp"))
@@ -307,17 +308,19 @@ export async function getPulseStatus(now: number = Date.now()): Promise<PulsePay
   });
   const tokenBuckets: TokenBucketSources = {
     mac: parseStoredCodingBuckets(rows[12]),
-    agents: parseStoredCodingBuckets(rows[13]),
-    "agents-otlp": parseStoredCodingBuckets(rows[14]),
-    "mac-otlp": parseStoredCodingBuckets(rows[15]),
-    "omarchy-otlp": parseStoredCodingBuckets(rows[16]),
+    omarchy: parseStoredCodingBuckets(rows[13]),
+    agents: parseStoredCodingBuckets(rows[14]),
+    "agents-otlp": parseStoredCodingBuckets(rows[15]),
+    "mac-otlp": parseStoredCodingBuckets(rows[16]),
+    "omarchy-otlp": parseStoredCodingBuckets(rows[17]),
   };
   return {
     generatedAt: now,
     window,
     lanes: {
       coding: codingLaneView(parsed(rows[10], parseCodingObservation), parsed(rows[11], parseCursorObservation), window,
-        cloudAgentActivity(tokenBuckets["agents-otlp"] ?? null), cloudAgentActivity(tokenBuckets["omarchy-otlp"] ?? null)),
+        cloudAgentActivity(tokenBuckets["agents-otlp"] ?? null),
+        [...cloudAgentActivity(tokenBuckets["omarchy-otlp"] ?? null), ...cloudAgentActivity(tokenBuckets.omarchy ?? null)]),
       tokens: tokensLaneView(tokenBuckets, window),
       listening: stateLaneView("listening", lane("listening", 0), window, parsed(rows[6], parseListeningTrace)),
       watching: stateLaneView("watching", lane("watching", 2), window),
