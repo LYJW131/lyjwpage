@@ -7,7 +7,7 @@
 | 内容 | 什么时候推 |
 | --- | --- |
 | 前台窗口：应用名、`appId`（Hyprland class）、窗口标题（只报判断放行的，见下）、工作区 | 监听 Hyprland 的事件 socket（`.socket2.sock`），焦点、工作区变化后约 0.3 秒取一次 `j/activewindow`；换了应用或工作区立刻推，只改标题的最多每 `titleInterval` 推一次（终端和 agent 的标题每秒都在转圈） |
-| 心跳 | 每 `heartbeatInterval` 把当前状态再推一遍，站点按 `shared/omarchy.ts#OMARCHY_STALE_MS` 判断在不在线 |
+| 心跳与 coding 用量 | 每 `heartbeatInterval` 推一次当前前台状态，并增量扫描本机 T3 Code（Antigravity ACP 的 `transcript.jsonl`、经 `statev2.sqlite` 认领的 Pi 会话、`~/.codex/{sessions,archived_sessions}` 里经 `statev2.sqlite` `driver='codex'` 或 `originator="T3 Code"` 认领的 Codex 会话，以及 `~/.local/share/devin/cli/sessions.db` 里经 `statev2.sqlite` `acpRegistry_devin` 或 `<t3_code_instructions>` 认领的 Devin CLI 会话，归 `t3code`）、独立 `agy`（`~/.gemini/antigravity*` 的 `transcript.jsonl`，归 `antigravity`）、独立 Codex（`~/.codex/{sessions,archived_sessions}` 里非 T3 的 rollout，归 `codex`）与独立 Devin CLI（`~/.local/share/devin/cli/sessions.db` 里非 T3 的会话，归 `devin`，且本机配了指向本站的 Devin OTLP 时自动跳过避免重算；跳过 `~/.claude/projects` 避免与 `omarchy-otlp` 重算），随信封附上 `codingUsage`、`codingActivity`、`codingTokenBuckets`；自带费用的 Pi 事件用原生费用，其余按本机 `~/.t3/userdata/usage-model-rates.json` 估算 API 等价费用（无该文件时回退 LiteLLM 在线价目表与内置快照，无公开价模型记 0 并将当天 `costComplete` 标 `false`）；各会话的日聚合持久化在 `$XDG_STATE_HOME/lyjwpage/omarchy-coding-ledger.json`（默认 `~/.local/state/lyjwpage/omarchy-coding-ledger.json`，Codex 按 rollout 文件名建键、Devin 按 `devin:<session_id>` 建键），清理旧日志后历史不掉，旧账本里已删盘且未估价的日行也会按已记模型分布自动补算 |
 | 应用图标 | 随前台窗口一起：`iconHash` 每次都带，`iconObjectKey` 等图标传进 R2 图片桶后才带，传完立刻再推一次 |
 | 没有聚焦窗口 | `desktop: null` |
 
@@ -15,7 +15,7 @@
 
 图标取同一个 `.desktop` 的 `Icon=`（没有就拿 class 当图标名），按当前图标主题、它继承的主题、hicolor、`/usr/share/pixmaps` 的顺序找，同一主题里 SVG 优先、其次最大的 PNG；SVG 用 `rsvg-convert` 栅格化，统一缩成 `icon.go#iconSize` 见方的透明底 PNG。对象键是 PNG 内容的 SHA-256 加 `.png`，先 HEAD、桶里没有才 PUT，和 [emby-reporter](../emby-reporter/README.md) 一样用只能写图片桶的密钥直传，不经过站点。暂停期间什么都不推，站点那份过了陈旧窗口就当不在线。
 
-入口 `/api/ingest/omarchy`，权限 `ingest:omarchy`，信封 `{ version: 1, observedAt, modules: { desktop } }`，校验见 `shared/ingest/omarchy.ts#prepareOmarchyReport`。
+入口 `/api/ingest/omarchy`，权限 `ingest:omarchy`，信封 `{ version: 1, observedAt, modules: { desktop, codingUsage?, codingActivity?, codingTokenBuckets? } }`，校验见 `shared/ingest/omarchy.ts#prepareOmarchyReport`。
 
 ## 窗口标题判断
 

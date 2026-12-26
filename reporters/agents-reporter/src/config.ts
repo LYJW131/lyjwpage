@@ -1,6 +1,36 @@
 const KNOWN_AGENTS = ["claude", "codex", "cursor", "antigravity", "devin"] as const;
 export type AgentId = (typeof KNOWN_AGENTS)[number];
 
+export type AntigravityAccountConfig = {
+  id: string;
+  planLabel: string;
+};
+
+const ACCOUNT_ID_PATTERN = /^[a-z0-9][a-z0-9_-]*$/i;
+
+export function parseAntigravityAccounts(raw: string | undefined): AntigravityAccountConfig[] {
+  const trimmed = raw?.trim();
+  if (!trimmed) return [];
+  const accounts: AntigravityAccountConfig[] = [];
+  const seen = new Set<string>();
+  for (const part of trimmed.split(",")) {
+    const entry = part.trim();
+    if (!entry) continue;
+    const colon = entry.indexOf(":");
+    const id = (colon === -1 ? entry : entry.slice(0, colon)).trim().toLowerCase();
+    const planLabel = colon === -1 ? "" : entry.slice(colon + 1).trim();
+    if (!ACCOUNT_ID_PATTERN.test(id)) {
+      throw new Error(`ANTIGRAVITY_ACCOUNTS 里有非法槽位名：${id}`);
+    }
+    if (seen.has(id)) {
+      throw new Error(`ANTIGRAVITY_ACCOUNTS 里槽位名重复：${id}`);
+    }
+    seen.add(id);
+    accounts.push({ id, planLabel });
+  }
+  return accounts;
+}
+
 function ms(name: string, fallback: number): number {
   const raw = process.env[name]?.trim();
   if (!raw) return fallback;
@@ -19,7 +49,7 @@ function flag(name: string): boolean {
 }
 
 function agentIds(): AgentId[] {
-  const raw = process.env.AGENT_IDS?.trim() || "claude,codex,cursor,antigravity,devin";
+  const raw = process.env.AGENT_IDS?.trim() || "codex,cursor,antigravity,devin";
   const ids: AgentId[] = [];
   for (const part of raw.split(",")) {
     const id = part.trim().toLowerCase();
@@ -74,16 +104,7 @@ export const config = {
 
   antigravityPlanLabel: process.env.ANTIGRAVITY_PLAN_LABEL?.trim() ?? "",
 
-  antigravityQuotaUrl:
-    process.env.ANTIGRAVITY_QUOTA_URL?.trim() ||
-    "https://daily-cloudcode-pa.googleapis.com/v1internal:retrieveUserQuotaSummary",
-
-  antigravityCliVersion: process.env.ANTIGRAVITY_CLI_VERSION?.trim() || "1.4.5",
-
-  antigravityOAuth: {
-    clientId: process.env.ANTIGRAVITY_OAUTH_CLIENT_ID?.trim() ?? "",
-    clientSecret: process.env.ANTIGRAVITY_OAUTH_CLIENT_SECRET?.trim() ?? "",
-  },
+  antigravityAccounts: parseAntigravityAccounts(process.env.ANTIGRAVITY_ACCOUNTS),
 
   agyBin: process.env.AGY_BIN?.trim() || "agy",
 

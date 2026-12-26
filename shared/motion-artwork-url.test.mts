@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { parseAppleMusicUrl } from "./motion-artwork-url.ts";
+import { appleMusicUrlStorefront, parseAppleMusicUrl } from "./motion-artwork-url.ts";
 
 test("专辑和单曲链接各解出自己的 ID，storefront 跟着路径走", () => {
   assert.deepEqual(
@@ -49,4 +49,17 @@ test("资源 ID 只认纯数字 —— 解析出的值要拼进 amp-api 的 URL�
 test("解析不出 URL 的输入返回 null，不抛", () => {
   assert.equal(parseAppleMusicUrl("不是地址"), null);
   assert.equal(parseAppleMusicUrl(""), null);
+});
+
+test("appleMusicUrlStorefront 仅从合法曲目链接提取两位小写店面", () => {
+  assert.equal(appleMusicUrlStorefront("https://music.apple.com/us/song/1440818839"), "us");
+  assert.equal(appleMusicUrlStorefront("https://music.apple.com/CN/album/positions/1538081237?i=1538081494"), "cn");
+  assert.equal(appleMusicUrlStorefront("https://geo.music.apple.com/jp/music-video/foo/1445005781"), "jp");
+  assert.equal(appleMusicUrlStorefront("https://music.apple.com/album/positions/1538081237"), null);
+  assert.equal(appleMusicUrlStorefront("https://music.apple.com/me/library"), null);
+  assert.equal(appleMusicUrlStorefront("https://music.apple.com/us/playlist/pl.abc"), null);
+  assert.equal(appleMusicUrlStorefront("https://evilmusic.apple.com/us/song/1440818839"), null);
+  assert.equal(appleMusicUrlStorefront(""), null);
+  assert.equal(appleMusicUrlStorefront(null), null);
+  assert.equal(appleMusicUrlStorefront("not a url"), null);
 });

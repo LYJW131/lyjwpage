@@ -58,6 +58,7 @@
 | 来源（= 上报入口） | 范围 | 带来什么 |
 | --- | --- | --- |
 | `mac`（`modules.codingUsage` / `codingActivity` / `codingTokenBuckets`） | 设备：这台 Mac 本地日志里的会话 | 各 agent 的日行账本、最近事件、5 分钟桶 |
+| `omarchy`（`modules.codingUsage` / `codingActivity` / `codingTokenBuckets`） | 设备：Omarchy 本机 T3 Code 与独立 `agy` 的 `transcript.jsonl` / Pi 会话 | `t3code` 与 `antigravity` 的日行账本、最近事件、5 分钟桶 |
 | `agents`（顶层同名三键） | 账号：Cursor 账号侧的完整历史 | `cursor` 的日行账本、最近事件、5 分钟桶 |
 | `agents-otlp`（OTLP 遥测） | 环境：云端环境里的 Claude Code 与 Devin CLI | 状态核心按指标名分到 `claude` / `devin`，整理成同形的三种事实 |
 | `mac-otlp`（同一个 OTLP 入口） | 设备：Mac 上的 Devin CLI | 同上；上报入口按凭据持有的权限分来源，见 [ingress README](../ingress/README.md#otlp按凭据分来源) |

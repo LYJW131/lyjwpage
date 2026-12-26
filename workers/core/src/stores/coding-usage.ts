@@ -1,5 +1,7 @@
+import { zonedDay } from "@shared/heatmap-window";
 import { codingLayoutKey } from "@shared/home-layout";
 import { CODING_TAG } from "@shared/live-events";
+import { site } from "@shared/site";
 import { getStorage } from "@shared/storage";
 import {
   codingUsageKey,
@@ -103,7 +105,11 @@ export async function prepareCodingUsage(
   const changed = Object.keys(fields).length > 0;
   if (!changed && !moved.length) return NOTHING;
 
-  const patched = !usageChanged && !moved.length && previousView ? applyCodingUsageStatus(previousView, source, statusOnly) : null;
+  const sameSiteDay = previousView?.updatedAt != null
+    && zonedDay(previousView.updatedAt, site.timezone) === zonedDay(receivedAt, site.timezone);
+  const patched = !usageChanged && !moved.length && sameSiteDay && previousView
+    ? applyCodingUsageStatus(previousView, source, statusOnly)
+    : null;
   if (patched) {
     return landing((batch) => {
       batch.patch(codingUsageKey(source), fields).set(codingViewKey(), JSON.stringify(patched));

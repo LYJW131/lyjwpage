@@ -48,7 +48,7 @@
 | 503 | `{ ok: false, error: "状态存储暂时不可用，请重试" }` | 状态核心的 Durable Object 正在重置（发布新版本）、过载或连接断开（回执带 `retryable`，或 RPC 抛出带 `retryable` 的错）；归档与 KV 都不写，上报器整封重发 |
 | 400 | `{ ok: false, error: "上报数据无效或处理失败" }` | 报文不是 JSON、校验不过、状态核心拒收、写 KV 失败 |
 
-`mac` 与 `agents` 的 202 `data` 另带入口自己判下的两件事，两个键总在，空数组就是没有：
+`mac`、`omarchy` 与 `agents` 的 202 `data` 可带入口自己判下的两件事（`mac` 与 `agents` 键总在，`omarchy` 只在有被拒模块时带 `rejected`）：
 
 - `ignored`（只有 `mac`）：信封里站点不认识的模块名（包括站点不收的旧模块名），原样回给上报器；不影响别的模块。
 - `rejected`：`[{ module, error }]`，三份 coding 数据（`codingUsage` / `codingActivity` / `codingTokenBuckets`，契约见
@@ -288,8 +288,8 @@ Mac 上的填 `https://ingest.homepage.lyjw.llc/api/ingest/mac/otlp`，请求头
 请求头写成 `CF-Access-Client-Id=<id>,CF-Access-Client-Secret=<secret>`，由 Access 在边缘核对，不收 Bearer。
 
 解码在 `shared/ingest/otlp-logs.ts`（protobuf 与 OTLP JSON），收敛在 `shared/ingest/player.ts#preparePlayerEvents`：一批里时刻最晚的那条
-决定此刻的状态（开始、跳转是在放，因暂停结束是暂停，其余结束是停下），交给状态核心的播放器那一格（见
-[core](../core/README.md)），和 HomePod 一样先请采集 Worker 补全；不是这三种事件、缺曲目 id 或时刻的记录跳过，只记一行警告。
+决定此刻的状态（开始、跳转是在放，因暂停结束是暂停，其余结束是停下），并从 `music.track.url`（非空时）提取店面代码放到 `storefront`，交给状态核心的播放器那一格（见
+[core](../core/README.md)），先请采集 Worker 按目录 ID 优先补全；不是这三种事件、缺曲目 id 或时刻的记录跳过，只记一行警告。
 状态核心收下后，每条事件在 `waitUntil` 里归档进 D1 `listening_events`（迁移 `0012_listening_events.sql`）：常用的曲目、艺人、专辑、时长、
 位置、听了多久单列，全部属性原样存成 JSON，主键按来源与事件自身的时刻、名称、曲目，exporter 重发不重复。
 

@@ -26,6 +26,7 @@ import { AgentStatusCard } from "@/components/live/agent-status-card";
 import { VibeCodingCard } from "@/components/live/vibecoding-card";
 import { WatchingRow } from "@/components/live/watching-card";
 import { Section } from "@/components/ui/section";
+import { MAINTENANCE, maintenanceResponse } from "@/lib/maintenance";
 import { artworkPlaceholders } from "@/lib/artwork-placeholder";
 import { inlineChargerIcon } from "@/lib/charger-icon-inline";
 import { desktopIconDataUri } from "@/lib/desktop-icon-inline";
@@ -75,7 +76,7 @@ const SLOT = {
   activity: "defer-offscreen-always md:col-span-2 [contain-intrinsic-size:auto_350px] md:[contain-intrinsic-size:auto_253px]",
   server: "defer-offscreen-always md:col-span-2 [contain-intrinsic-size:auto_281px]",
   agentStatus: "defer-offscreen-always [contain-intrinsic-size:auto_172px]",
-  vibeCoding: "defer-offscreen [contain-intrinsic-size:auto_1726px] md:[contain-intrinsic-size:auto_1070px]",
+  vibeCoding: "defer-offscreen [contain-intrinsic-size:auto_1511px] md:[contain-intrinsic-size:auto_953px]",
   playstation: "defer-offscreen-always md:col-span-2 [contain-intrinsic-size:auto_655px] md:[contain-intrinsic-size:auto_595px] lg:[contain-intrinsic-size:auto_525px]",
   godChat: "md:col-span-2",
   pulse: "defer-offscreen-always md:col-span-2 [contain-intrinsic-size:auto_559px] sm:[contain-intrinsic-size:auto_355px] lg:[contain-intrinsic-size:auto_363px]",
@@ -101,6 +102,7 @@ const READS = {
 } as const;
 
 export async function loader({ context }: Route.LoaderArgs) {
+  if (MAINTENANCE) throw maintenanceResponse();
   const site = context.get(siteContext);
   let degraded = false;
   const status = <K extends StatusViewKey>(key: K): Promise<FirstScreen<K>> =>
