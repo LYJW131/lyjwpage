@@ -201,4 +201,4 @@ node scripts/site-verify.ts readme-cards --url <预览地址>              # REA
 - 全 PASS：按项目规矩汇报。UI 截图：云端会话里 lyjw 看不到开发服务器，每一轮都把截图发到讨论串（`attached_outputs` 附 `/mnt/project-files/...`，lyjw 定的规矩）；lyjw 在看开发服务器时按第 2 节「附图时机」，只在首次交付附图。合并后汇报写明线上 `/api/version` 的 sha 和生产实测结果。
 - 汇报只写实际验到的，「没验到」那一栏原样告诉 lyjw。
 - 要 lyjw 点头的汇报（UI 效果、大方向、基线例外）附一行「这些检查测不到什么」，例如只测了暗色、没测 WebKit 的滚动、没测真实推送。说不出来就是还没验够，先补验再找 lyjw。
-- 等 lyjw 验收或拍板合并的 PR（不仅限 UI，含大改动 `needs-judge`、`verifier-changed` 或依赖外部配置），交接时用 `ask_question` 发可点确认选项（如「OK，合并并上线 / 需要调整」），不 `unwatch_pull_request` 后纯文本结束回合：纯文本收尾会让 T3 把线程标成已完成，像没合就收尾了。
+- 按 `HUMAN.md` 分档须等 lyjw 验收、看一眼或决定合并的 PR（如 UI / UX 变化、大方向改动、依赖外部配置，或带 `verifier-changed` 提醒标签、需 lyjw 合并前看一眼的 PR；`verifier-changed` 仅作提醒不硬堵合并，已获授权自主合并的逻辑改动也不在此列），交接时用 `ask_question` 发可点确认选项（如「OK，合并并上线 / 需要调整」），不 `unwatch_pull_request` 后纯文本结束回合：纯文本收尾会让 T3 把线程标成已完成，像没合就收尾了。
