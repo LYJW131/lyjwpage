@@ -8,9 +8,14 @@
 
 ## Agent 编排与定时自动化
 
+- **[mygo-music-apple-music：Upstream watch OIDC 联合认证](https://github.com/LYJW131/mygo-music-apple-music/blob/main/scripts/upstream-watch.ts)**（lyjw 个人仓库）
+  - 是什么：在 GitHub Actions 里用 Workload Identity Federation（`id-token: write` + `@anthropic-ai/sdk` 的 `oidcFederationProvider`）按需拉取 GitHub OIDC JWT 换取 Anthropic 短期 Bearer 令牌，配合 `bubblewrap --unshare-pid` 与子进程环境变量剥离（含 `^ANTHROPIC_`、`^ACTIONS_`），避免静态 API key 过期与凭据外泄。
+  - 取了什么：Verify Action 的 `verify` 与 `judge` job 开启 `id-token: write`，复用 `pi` 内置 `@anthropic-ai/sdk` 的 `oidcFederationProvider` + `TokenCache` 在内存按需换票与续期，不落盘短期令牌；子进程屏蔽追加 `^ANTHROPIC_`。偏离：4 个联合认证 ID 经仓库 Variables（`vars.ANTHROPIC_*`）而非工作流写死字面量；`verify.yml` 跑在 `pull_request` 上，凭据只经受信任默认分支检出的 `verify-agent` 临时文件传入、读完即删，并用 `env -u` 保证 `node` 进程环境不保留 `ACTIONS_ID_TOKEN_REQUEST_*`。
+  - 状态：采用。落在 [oidc.ts](../scripts/verify-agent/oidc.ts)、[verify-agent.ts](../scripts/verify-agent.ts)、[guard.ts](../scripts/verify-agent/guard.ts)、[verify-agent/action.yml](../.github/actions/verify-agent/action.yml)、[verify.yml](../.github/workflows/verify.yml) 与 [lyjwpage-verify](../.claude/skills/lyjwpage-verify/SKILL.md)「PR 上的验证：Verify Action」。
+
 - **[Building agents with the Claude Agent SDK](https://claude.com/blog/building-agents-with-the-claude-agent-sdk)**、**[Writing effective tools for agents](https://www.anthropic.com/engineering/writing-tools-for-agents)**、**[Effective context engineering for AI agents](https://www.anthropic.com/engineering/effective-context-engineering-for-ai-agents)**、**[Demystifying evals for AI agents](https://www.anthropic.com/engineering/demystifying-evals-for-ai-agents)**（Anthropic）、**[pi 文档：Extensions、Skills](https://github.com/earendil-works/pi)**（pi coding agent）
   - 是什么：agent 循环里「核对产出」最好用明确规则给反馈、说清哪条没过；工具少而贴合工作流、报错写清怎么改；系统提示取中间高度、用少量典型例子代替长规则单、细节按需取；评测从真实失败建题、每题多跑、读 transcript、留出没见过的题。pi 的扩展事件（`tool_call`、`before_provider_request`）与按需加载的 skill。
-  - 取了什么：自搭 pi runner 当验证员，在 Verify Action 里和 Claude Code 验证员并行作 A/B 的 B 组，加三个贴着验证流程的工具（声明台账、目标分支对照、文档同步）、判定做法用三个通用例子写进系统提示、探针写法做成 skill；用历史缺陷、注入缺陷和干净样本做 A/B，例子避开测试样本，另留设计时没见过的样本单独统计。
+  - 取了什么：自搭 pi runner 在 Verify Action 里单轨跑验证员与判定员，加三个贴着验证流程的工具（声明台账、目标分支对照、文档同步）、判定做法用三个通用例子写进系统提示、探针写法做成 skill；用历史缺陷、注入缺陷和干净样本做评测，例子避开测试样本，另留设计时没见过的样本单独统计。
   - 状态：部分采用。落在 [verify-agent.ts](../scripts/verify-agent.ts)、[verify-agent/](../scripts/verify-agent/)（`tools.ts`、`playbook.ts#PLAYBOOK`、`skills/verify-probes`）与 [lyjwpage-verify](../.claude/skills/lyjwpage-verify/SKILL.md)「Verify Action」。不采用交结果时按规则复核、不过就退回重交：A/B 里 Haiku 被退回后结论档位从没变过，只多一轮对话；去掉它的一组命中持平、干净样本上的误报更少。
 
 - **[Building effective agent automations](https://claude.dev/blog/building-effective-agent-automations/)**（claude.dev）
@@ -205,6 +210,10 @@
   - 是什么：Claude iOS App 打开会话时「正在加载消息」上方的像素 Clawd，12fps 一轮 32 拍，正面、侧身、跳起、眨眼几种姿势轮换。
   - 取了什么：从 lyjw 的录屏逐帧按 24×16 的像素格取色、去重，帧序和每帧时长照录屏，存成 `src/components/space-backdrop/clawd-walk.json`；颜色换成宇航员精灵里的 Clawd 橙。自己加的：站在一块像素陨石上随 `clawdActor` 一起漂，歇着时停在正面，歇完随机挑踱步、张望、来回走、跳一下、打盹，点它就跳；陨石周围有碎屑尾迹、环绕小石子和闪光。
   - 状态：采用。只在深色模式挂载，落在 `src/components/space-backdrop/walker.ts`、`src/components/space-backdrop/rock-fx.ts`。
+- **[claude.dev](https://claude.dev/) 文章底部「相关文章」栏上巡逻的 Clawd**（Anthropic）
+  - 是什么：claude.dev 文章页 `.more-sec .tabs-line` 那条线上的 `.clawd-perch`：Lottie 画的像素 Clawd 从右往左来回走，走到头播转身，歇下时眼睛跟着光标转，光标凑近就挥手；每 11 秒五成五概率从 33 段带权重的小动作里抽一段（喝咖啡、钓鱼、杂耍、跳舞等，最近演过的五段不重抽），每 12 秒四成五概率起飞一只像素风筝（每次进场只放一次，放 38–48 秒，点风筝收线），进场是从右上跳下来落到线上。
+  - 取了什么：巡逻、转身、看光标、挥手、小动作和风筝的逻辑照原样移植（量眼睛位移建「4 行 × 3 列」视线表、换动画时按量出的身体中心和脚底对齐、300ms 一次只留一块舞台露面、减少动态效果时停在一个静止姿势）；37 段 Lottie 整份拷进 `public/mascots/clawd/`，风筝精灵数据拷进 `src/components/clawd-perch/clawd-kite.json`，播放器用 npm 的 `lottie-web`（MIT）轻量画布版，没拷它的 min.js。改动：挂在首页 Recently Watched 上方那条分隔线，深浅色都显示；进场换成自己做的「扒缝」：线先被里面顶两下，Clawd 蹲下再举手把上下两条线撑开，缝向两头拉开成通道，他落地后在两条线之间踱步；通道高度静态预留，扒缝只改画面不推内容；原版只在踱步间隙的张望里跟光标、光标凑过去时它多半在走，这里改成光标在身边（`clawd-perch.json` 的 `noticePx`）待上 `noticeDelayMs` 它才注意到、停下一直盯着看，离开一会儿再走，眼睛怎么跟光标仍照原版；挥手改成监听整页指针，盒子本身不接指针事件，不挡上方卡片的点击；滚出视口就收起、线合上，再滚到底重新扒一次。
+  - 状态：采用。落在 `src/components/clawd-perch.tsx`、`src/components/clawd-perch/`，常量在 `src/components/clawd-perch/clawd-perch.json`。
 - **[Live2D Cubism 的自动眨眼](https://github.com/Live2D/CubismNativeFramework/blob/develop/src/Effect/CubismEyeBlink.cpp)**（`CubismEyeBlink`）
   - 是什么：Cubism SDK 的自动眨眼，默认闭眼 0.1s、闭住 0.05s、睁眼 0.15s，下一次眨眼的时刻随机。
   - 取了什么：三段时序与随机间隔；按人眼实测「闭比睁快约四成」改成闭 0.09s ease-in、停 0.04s、睁 0.17s ease-out，间隔取 2.5–6.5s，另加两成概率连眨。眼皮不是插值参数，而是上下眼线朝当前表情那一格闭眼图的闭眼线会合，哪些表情不眨见 `src/components/space-backdrop/aoko-face.ts#FACES`。
@@ -354,6 +363,10 @@
 
 ## 前端与工具链
 
+- **[OTLP 规范](https://opentelemetry.io/docs/specs/otlp/)**（OpenTelemetry）与 **[opentelemetry-proto](https://github.com/open-telemetry/opentelemetry-proto)** 的 logs、common、resource 三份 `.proto`
+  - 是什么：OTLP/HTTP 的请求与回执约定（protobuf 或 JSON，JSON 里 64 位整数写成字符串），以及 ExportLogsServiceRequest 的字段号。
+  - 取了什么：手写只读解码，不引 protobuf 库；纳秒时间戳按十进制字符串保留；成功回空的 ExportLogsServiceResponse，可重试的故障回 503、坏数据回 4xx。
+  - 状态：采用。落在 `shared/ingest/otlp-logs.ts` 与 `workers/ingress/src/worker.ts#handlePlayerOtlp`。
 - **[WebMCP 规范草案](https://webmachinelearning.github.io/webmcp/)**（W3C Web Machine Learning CG）与 **[Chrome 的 WebMCP 文档](https://developer.chrome.com/docs/ai/webmcp)**
   - 是什么：页面用 `document.modelContext.registerTool` 把能力注册成浏览器内 agent 可调的工具，Chrome 149 起有开关与 origin trial，DevTools Application 面板可查看和手动运行。
   - 取了什么：把公开状态视图注册成一个只读工具，标 `readOnlyHint` 与 `untrustedContentHint`，经 `AbortSignal` 注销；报错写清怎么改。

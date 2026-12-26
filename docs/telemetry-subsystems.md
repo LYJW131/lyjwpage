@@ -89,7 +89,7 @@
 - **采集 Worker 驱动**：`workers/collector` 的 `apple-recent` 任务按自己的节奏请求 Apple 的两个最近播放接口，不看有没有访客在线（见 `workers/core/src/apple-music-recent.ts`）。core 自己不拉，WebSocket 连上也不触发。
   - `/v1/me/recent/played`（专辑 / 歌单 / 电台）：给「最近在听」卡片，经 `StateCore.commitRecentlyPlayed` 交给状态核心差分、落库、推送 `listening`。
   - `/v1/me/recent/played/tracks`（单曲）：给 Pulse 听歌道的「Played elsewhere」，经 `StateCore.commitRecentTracks` 与上一轮比较，新播的每首（带时长）记一行；不推 Pulse 事件，有新歌时推一次 `listening-now`（`elsewhere`，见下文「设备优先级抢占与暂停宽限期」）。活跃时采集 Worker 在一分钟里多拉几次单曲列表，并按回执里的 `nextBy`（照推断接着放、下一首最晚上榜的时刻）提前补拉，节奏见 `workers/collector/README.md`。
-- **容器与单曲解算**：Apple 返回的是容器（专辑/歌单/电台），最前那个容器经 `href` 深入查询曲目，累计出时长，按容器顺序的可播曲目（带时长与封面）随 `commitRecentlyPlayed` 交给状态核心推下一首；自建歌单封面单独查；这两类缓存在采集 Worker 的 `COLLECTOR_KV`（期限见 `workers/collector/src/jobs/apple-recent.ts` 的 `CONTAINER_TTL_MS`、`LIBRARY_ARTWORK_TTL_MS`）。
+- **容器与单曲解算**：Apple 返回的是容器（专辑/歌单/电台），最前那个容器经 `href` 深入查询曲目，累计出时长，按容器顺序的可播曲目（带时长与封面）随 `commitRecentlyPlayed` 交给状态核心推下一首；自建歌单封面单独查；这两类缓存在采集 Worker 的 `COLLECTOR_KV`（期限见 `workers/collector/src/jobs/apple-recent.ts` 的 `CONTAINER_TTL_MS`、`LIBRARY_ARTWORK_TTL_MS`、`LIBRARY_ARTWORK_MISS_TTL_MS`）。
 
 ### 凭据与安全模型
 - **私钥在 Worker Secret 里**：Apple Music 开发者私钥（`.p8`）是 Worker 的 secret `APPLE_MUSIC_PRIVATE_KEY`（放在哪个 Worker、本机原件在哪见 `docs/ops-facts.md`），Mac Telemetry Hub、站点与代码库都不持有。服务端调 Apple API 用的 Developer Token 由调用的 Worker 自己签发（`shared/musickit-token.ts#issueApiDeveloperToken`，过了签发到期的中点重签）。
@@ -165,11 +165,12 @@ Anker 硬件 (BLE) ──> Mac Telemetry Hub ──> POST /api/ingest/mac ──
 ## 7. AI Coding — 多来源 token 用量与年度热力图
 
 ### 来源与事实
-coding agent 的 token 用量有五个来源。来源只报自己观测到的原始事实，合计、排名、「今天」、年度格子都在状态核心一处算；事实类型与校验在 `shared/coding-usage.ts`，来源登记与合并规则在 `shared/coding-usage-sources.ts`。
+coding agent 的 token 用量有六个来源。来源只报自己观测到的原始事实，合计、排名、「今天」、年度格子都在状态核心一处算；事实类型与校验在 `shared/coding-usage.ts`，来源登记与合并规则在 `shared/coding-usage-sources.ts`。
 
 | 来源 | 入口里的位置 | 看得到什么 |
 | --- | --- | --- |
 | `mac` | `/api/ingest/mac` 的 `modules.codingUsage` / `codingActivity` / `codingTokenBuckets` | 这台 Mac 本地日志里的会话 |
+| `omarchy` | `/api/ingest/omarchy` 的同名三键 | 这台 Omarchy 桌面里 T3 Code（Antigravity ACP、经 `statev2.sqlite` 认领的 Pi / Codex / Devin CLI 会话）、独立 `agy`、独立 Codex 与独立 Devin CLI 的会话 |
 | `agents` | `/api/ingest/agents` 顶层同名三键 | 账号侧的完整历史（Cursor） |
 | `agents-otlp` | `/api/ingest/agents/otlp`（Claude Code 与 Devin CLI 内置遥测），云端环境的凭据 | 云端环境里 Claude Code 与 Devin CLI 的会话；状态核心把累计值做差、Devin 的 delta 窗口去重后整理成同形的三种事实 |
 | `mac-otlp` | 同一个入口，Mac 的凭据 | Mac 上 Devin CLI 的会话，做法同上；来源按验过的凭据定，不看 payload 自报的属性 |
@@ -230,8 +231,8 @@ coding agent 的 token 用量有五个来源。来源只报自己观测到的原
 - **只收对象键**：上报信封仅包含 `<sha256>.png` 对象键，服务端杜绝接收 Base64 或图片二进制文件，避免增加 Worker 内存开销。
 
 ### Omarchy 桌面
-- Linux 那台 Omarchy 机器由 [`reporters/omarchy-reporter`](../reporters/omarchy-reporter/README.md) 上报前台窗口，是独立来源 `omarchy`，不并进 Mac 的 `desktop`；应用图标同样由上报器直传 R2，信封只带对象键。
-- 状态核心只存最新一份，不推送、不失效缓存，站点暂不展示。
+- Linux 那台 Omarchy 机器由 [`reporters/omarchy-reporter`](../reporters/omarchy-reporter/README.md) 上报前台窗口与本机 coding 用量（`t3code` / `antigravity` / `codex` / `devin`），是独立来源 `omarchy`，不并进 Mac 的 `desktop`；应用图标同样由上报器直传 R2，信封只带对象键。
+- 前台窗口只存最新一份，不推送、不失效缓存；随封附带的 `codingUsage` / `codingActivity` / `codingTokenBuckets` 经状态核心并入 coding 用量、活动与 Pulse 24h Tokens / Coding 道。
 
 ---
 
@@ -262,9 +263,9 @@ payload: >-
 
 ### 设备优先级抢占与暂停宽限期
 - `/api/status/listening/now` 动态裁决优先级：
-  `MacBook 正在播放` > `MacBook 暂停未过宽限期` > `HomePod 正在播放` > `HomePod 暂停未过宽限期`（宽限期 `shared/now-listening.ts#MUSIC_PAUSE_GRACE_MS`）。
+  `MacBook 正在播放` > `MacBook 暂停未过宽限期` > `播放器正在播放` > `播放器暂停未过宽限期` > `HomePod 正在播放` > `HomePod 暂停未过宽限期`（宽限期 `shared/now-listening.ts#MUSIC_PAUSE_GRACE_MS`）。播放器是 Mac 或 Omarchy 上自己报 OTLP 播放事件的 Ringo（[上报入口](../workers/ingress/README.md#播放事件)）。
 - 服务端通过 `observedAt` 动态计算 `expiresInMs` 下发给客户端，由浏览器精确调度下一次查询时间，避免在服务端无状态实例上挂载定时器。
-- 没有上报器的 Apple Music 播放（iPhone、iPad、网页版等任一客户端）另走 `elsewhere`：读时按 Pulse 存的「最近播放的歌」痕迹推出最后一首（`shared/pulse-listening.ts#playingElsewhere`），按时长还没放完、或放完还不到 `LISTENING_ELSEWHERE_HOLD_MS`（`shared/limits.ts`）就给开播时刻、时长与理想误差；Mac / HomePod 在放同一首（`sameSong`：歌名与艺人）时为 null。采集 Worker 每记下新播的歌就推一次 `listening-now`，其余推送也带着它。卡片只在 Mac / HomePod 都没在放时用它画「Likely Playing」、估算进度和虚线框里的理想误差（如 `±3s`），不同步歌词；放完再留 `LISTENING_ELSEWHERE_HOLD_MS` 等下一首被推过来，到点还没有就撤下并重取一次。`elsewhere.next` 是按循环或容器顺序推出的下一首（规则见 [最近在听](../workers/core/README.md#最近在听)），卡片把它放在歌词的位置：独占整行时在 Hero 右栏，否则在 Hero 下面一行，带 `Loop` / `In Order` 标明依据；推不出来就不显示。当前这首按时长放完、下一首还没被看见时，Hero 先换成猜的那首（开播取上一首的推断曲终，徽标换成依据），确认上榜的是同一首就原地接上，等待窗口过了还没确认就照常撤下。
+- 没有上报器的 Apple Music 播放（iPhone、iPad、网页版等任一客户端）另走 `elsewhere`：读时按 Pulse 存的「最近播放的歌」痕迹推出最后一首（`shared/pulse-listening.ts#playingElsewhere`），按时长还没放完、或放完还不到 `LISTENING_ELSEWHERE_HOLD_MS`（`shared/limits.ts`）就给开播时刻、时长与理想误差；Mac / 播放器 / HomePod 在放同一首（`sameSong`：歌名与艺人，或补全查到的目录 id 与之相同）时为 null。采集 Worker 每记下新播的歌就推一次 `listening-now`，其余推送也带着它。卡片只在 Mac / HomePod 都没在放时用它画「Likely Playing」、估算进度和虚线框里的理想误差（如 `±3s`），不同步歌词；放完再留 `LISTENING_ELSEWHERE_HOLD_MS` 等下一首被推过来，到点还没有就撤下并重取一次。`elsewhere.next` 是按循环或容器顺序推出的下一首（规则见 [最近在听](../workers/core/README.md#最近在听)），卡片把它放在歌词的位置：独占整行时在 Hero 右栏，否则在 Hero 下面一行，带 `Loop` / `In Order` 标明依据；推不出来就不显示。当前这首按时长放完、下一首还没被看见时，Hero 先换成猜的那首（开播取上一首的推断曲终，徽标换成依据），确认上榜的是同一首就原地接上，等待窗口过了还没确认就照常撤下。
 
 ---
 
@@ -323,7 +324,7 @@ payload: >-
   （`pulse:v2:listening-traces`）；出口按时长把连续播放的一串对齐，推出每首的起止，用斜线画出来，
   算法见 [core Worker](../workers/core/README.md#存储事实时间线)。
 - Coding 的三色带（前台 coding 应用 / agent / 两者同时）读时从原始观测
-  （`pulse:coding-observations`、Cursor 账号观测、云端 Claude Code / Devin CLI 与 Omarchy 上 Claude Code 的 token 桶）现算，各道都没有模型分。
+  （`pulse:coding-observations`、Cursor 账号观测、云端 Claude Code / Devin CLI 与 Omarchy 两路（`omarchy-otlp` 与本机 `omarchy`）的 token 桶）现算，各道都没有模型分。
 - Tokens 道画各来源的 5 分钟 token 桶相加后的速率（含 cache read，口径见 `shared/coding-usage.ts#codingRowTokens`），不带模型名和来源；
   取桶规则见 `workers/core/src/pulse.ts#tokensLaneView`。
 - 充电存实测瓦数，身体活动存 HealthKit 五分钟桶的原始计数与已完成训练的区间。

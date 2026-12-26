@@ -14,7 +14,7 @@
 - 根目录 `shared/ingest/`：各来源的 prepare（收敛、逐字段校验、Emby 的 R2 HEAD），产出能结构化复制的命令。
   状态核心只 `import type` 这里的命令类型；PlayStation 上报器通过 `/api/ingest/playstation` 交入原始信封，由本入口 prepare。
 - `src/lag-ingest.ts`：可滞后层那一半（KV `LAG`，格式见 `shared/lag.ts`），布局变了才请状态核心失效首屏。
-- `src/ingest-archive.ts`：长期归档那一半（D1 `HISTORY`），训练、圆环日读数、落地节点小时汇总（限额快照由状态核心从 StateHub 归档）。
+- `src/ingest-archive.ts`：长期归档那一半（D1 `HISTORY`），训练、圆环日读数、落地节点小时汇总、播放器的每条播放事件（限额快照由状态核心从 StateHub 归档）。
 - `src/env.ts`：绑定与变量。
 
 ## 端点
@@ -23,6 +23,8 @@
 | --- | --- | --- | --- |
 | POST | `/api/ingest/<来源>` | `ingest:<来源>` | 来源清单是 `shared/ingest/prepare.ts#INGEST_SOURCES` |
 | POST | `/api/ingest/agents/otlp` | `ingest:agents-otlp`、`ingest:mac-otlp` 或 `ingest:omarchy-otlp` | Claude Code 与 Devin CLI 的内置遥测（OTLP/HTTP JSON 指标，可 gzip），按权限分来源 |
+| POST | `/api/ingest/mac/otlp`、`/api/ingest/omarchy/otlp` | `ingest:mac-otlp` / `ingest:omarchy-otlp` | 那台机器上音乐播放器（Ringo）的播放事件（OTLP/HTTP 日志，protobuf 或 JSON，可 gzip），见下文「播放事件」 |
+| POST | `/api/ingest/agents/cards` | `ingest:agents-cards` | Claude 手上的重置卡张数，见下文「重置卡张数」 |
 | POST | `/api/internal/site-deployed` | `internal:site-deployed` | 站点新部署接管了生产域名，见下文「部署通知」 |
 | POST | `/api/internal/collector-refresh` | `internal:collector-refresh` | 立刻跑一遍采集任务，见下文「手动跑采集」 |
 | GET | `/` | 无（Access 在前面挡着） | `{ ok, service: "ingest" }`，只报存活 |
@@ -36,7 +38,7 @@
 | 状态 | 正文 | 什么时候 |
 | --- | --- | --- |
 | 202 | `{ ok: true, data }` | 整封收下。`data` 是状态核心各来源 commit 的回执（Mac 的 `desktopIconAvailable`、Emby 的 `missingImages`……），落地节点是 `{ id }` |
-| 200 | `{}` | 只在 OTLP 路由：成功时换成 exporter 要的 ExportMetricsServiceResponse |
+| 200 | `{}` | 只在 OTLP 路由：成功时换成 exporter 要的 ExportMetricsServiceResponse；播放事件路由收 protobuf 时回空体、`Content-Type: application/x-protobuf`（空的 ExportLogsServiceResponse） |
 | 403 | `{ ok: false, error: "预览 Worker 不接收上报" }` | 预览版本（见「配置」） |
 | 405 | `{ ok: false, error: "只接受 POST" }` | 方法不对 |
 | 404 | `{ ok: false, error: "没有这个上报来源：<来源>" }` | 来源不认识，在鉴权之前判 |
@@ -46,7 +48,7 @@
 | 503 | `{ ok: false, error: "状态存储暂时不可用，请重试" }` | 状态核心的 Durable Object 正在重置（发布新版本）、过载或连接断开（回执带 `retryable`，或 RPC 抛出带 `retryable` 的错）；归档与 KV 都不写，上报器整封重发 |
 | 400 | `{ ok: false, error: "上报数据无效或处理失败" }` | 报文不是 JSON、校验不过、状态核心拒收、写 KV 失败 |
 
-`mac` 与 `agents` 的 202 `data` 另带入口自己判下的两件事，两个键总在，空数组就是没有：
+`mac`、`omarchy` 与 `agents` 的 202 `data` 可带入口自己判下的两件事（`mac` 与 `agents` 键总在，`omarchy` 只在有被拒模块时带 `rejected`）：
 
 - `ignored`（只有 `mac`）：信封里站点不认识的模块名（包括站点不收的旧模块名），原样回给上报器；不影响别的模块。
 - `rejected`：`[{ module, error }]`，三份 coding 数据（`codingUsage` / `codingActivity` / `codingTokenBuckets`，契约见
@@ -118,9 +120,9 @@ OTEL_METRIC_EXPORT_INTERVAL=60000
 （没法去重，重发会重复计数），只记一行 `[otlp] delta temporality points skipped` 的 warn。
 端点要用 `OTEL_EXPORTER_OTLP_METRICS_ENDPOINT`（原样使用）；通用的 `OTEL_EXPORTER_OTLP_ENDPOINT` 会被自动拼上 `/v1/metrics`。
 只认 JSON（可 gzip），不认 protobuf；只在这条路由解压，按解压后的字节数限制大小。
-鉴权要求专属 OTLP 权限，`ingest:agents` 不能写此端点，云端凭据也不能写限额或设备上报。
+鉴权要求专属 OTLP 权限，`ingest:agents` 不能写此端点；云端凭据除此之外只能写重置卡张数，不能写限额或设备上报。
 生产使用独立 service token `lyjwpage-claude-cloud`，已加入 `lyjwpage ingest` 应用的 Service Auth 策略，client id 登记在
-`[vars.ACCESS_CLIENTS]`，仅授予 `["ingest:agents-otlp"]`；Client Secret 只放云端环境（环境变量与 Network secret 各一份），不用配置 Worker secret。
+`[vars.ACCESS_CLIENTS]`，授予 `["ingest:agents-otlp", "ingest:agents-cards"]`（后者见下文「重置卡张数」）；Client Secret 只放云端环境（环境变量与 Network secret 各一份），不用配置 Worker secret。
 请求头格式见 [Cloudflare service tokens](https://developers.cloudflare.com/cloudflare-one/access-controls/service-credentials/service-tokens/)。
 收下之后怎么记账、怎么点亮 Claude 那盏灯，见 [core README](../core/README.md#otlp-用量claude-code-云端线程与-devin-cli)。
 
@@ -165,6 +167,25 @@ Omarchy 那台机器没有 ccusage，本机 Claude Code（CLI 与桌面 App 的 
 云端线程里由 Claude 调度的 Devin CLI 推到同一个入口，用云端那把 `lyjwpage-claude-cloud`，记进 `agents-otlp`，站点标 Cloud。
 `~/.config/devin/config.json` 只写端点、不写 headers；鉴权头由云端环境的 Network secret 在出口代理上加（配置见 [ops-facts](../../docs/ops-facts.md#claude-code-云端-routine)）。
 Claude Code 不把 `OTEL_*` 传给它运行的命令，`OTEL_EXPORTER_OTLP_PROTOCOL=http/json` 要由启动 Devin 的 wrapper 自己设。
+
+## 重置卡张数
+
+上报器读不到 Claude 账户里的重置卡（服务端按调用的客户端放行，见 `reporters/agents-reporter/README.md`），有几张、各自哪天过期由 lyjw 在项目讨论串里说
+（Claude 设置页 Limit resets 那一栏），云端线程代写：`POST https://ingest.homepage.lyjw.llc/api/ingest/agents/cards`，
+请求体 `{ "fable": [<过期时间>, …], "standard": [<过期时间>, …] }`，一张卡一项，过期时间是 Unix 秒；两项都要给、至多 99 张，
+整份覆盖（`shared/vibecoding-limits.ts#parseClaudeResetCards`）。鉴权用 `lyjwpage-claude-cloud`：云端环境的 Network secret 按主机与路径前缀加 Access 头，
+前缀要盖住这条路径（`/api/ingest/agents`）。
+
+不经状态核心、不归档：直接写可滞后层 KV 的 `shared/lag.ts#LAG_KEYS.claudeResetCards`，跟限额分开存，上报器整行替换 `claude` 的限额时冲不掉它；
+`/api/status/limits` 读的时候数出此刻没过期的张数，拼成 `claudeResetCards: { fable, standard, updatedAt }`（`shared/lag-views.ts#getAgentLimits`），
+过期时间不对外；写完在 `waitUntil` 里清 `limits` 首屏标签。首屏缓存里的张数要等下一次 `limits` 清缓存才跟上过期。
+回执：202 `{ ok: true, data }`；不是 POST 405；鉴权 401 / 403；请求体不合格 400 带原因；没绑 `LAG` 或写 KV 失败 503；预览版本 403。
+站点拿张数画「此刻用卡」的预测（`src/components/live/vibecoding/reset-cards.tsx`）。
+
+用卡自动扣张数：限额上报落可滞后层时（`src/lag-ingest.ts#commitLagIngest`），拿上一份 `claude` 读数比（判据 `shared/vibecoding-limits.ts#detectResetCardUse`）。
+同一个周窗口里用量只涨不跌，读数掉了 2 个百分点以上（取整误差之外）就是用了卡，不假设两封上报之间用得多快：Fable 掉了而周额度不低于 Fable 卡能退到的是 Fable 卡，
+更低或只有周额度掉的是周卡，卡前几乎全是 Fable 用量时两种分不出、扣手上有的那种（先 Fable）。认出后划掉那种卡里没过期、最早到期的一张并清 `limits` 首屏标签；没有没过期的只记日志 `[reset-cards]`。
+新拿到卡仍要 lyjw 说一声。
 
 ## 部署通知
 
@@ -257,3 +278,20 @@ Discord Gateway 上报器只交 `meta_quest` 的 Playing 快照，入口 `/api/i
 ## Omarchy 前台应用
 
 [Omarchy 上报器](../../reporters/omarchy-reporter/README.md)交 Hyprland 的前台窗口，入口 `/api/ingest/omarchy`，权限 `ingest:omarchy`。信封为 `{ version: 1, observedAt, modules: { desktop } }`，没有聚焦窗口时 `desktop: null`，字段约束见 `shared/ingest/omarchy.ts#prepareOmarchyReport`。应用图标同 Mac：`iconHash` 加上报器直传 R2 的 `iconObjectKey`，入口 HEAD 查得到对象才收键。StateCore 只存最新一份（`shared/omarchy.ts#omarchyMirror`），不推送、不失效缓存，站点暂不展示。
+
+## 播放事件
+
+Ringo（lyjw 的 Apple Music 桌面客户端）在设置 → 高级填了 OTLP 端点后，把每次开始、暂停或结束、跳转作为 OTLP 日志事件发来
+（`ringo.play.start` / `.end` / `.seek`，字段见 Ringo 仓库的 `internal/telemetry/plays.go`）。来源按它在哪台机器上放：
+Mac 上的填 `https://ingest.homepage.lyjw.llc/api/ingest/mac/otlp`，请求头用 Mac 那把 token；Omarchy 上的填
+`https://ingest.homepage.lyjw.llc/api/ingest/omarchy/otlp`，用 Omarchy 那把。端点要写完整路径：Ringo 只在路径为空时才补 `/v1/logs`。
+请求头写成 `CF-Access-Client-Id=<id>,CF-Access-Client-Secret=<secret>`，由 Access 在边缘核对，不收 Bearer。
+
+解码在 `shared/ingest/otlp-logs.ts`（protobuf 与 OTLP JSON），收敛在 `shared/ingest/player.ts#preparePlayerEvents`：一批里时刻最晚的那条
+决定此刻的状态（开始、跳转是在放，因暂停结束是暂停，其余结束是停下），并从 `music.track.url`（非空时）提取店面代码放到 `storefront`，交给状态核心的播放器那一格（见
+[core](../core/README.md)），先请采集 Worker 按目录 ID 优先补全；不是这三种事件、缺曲目 id 或时刻的记录跳过，只记一行警告。
+状态核心收下后，每条事件在 `waitUntil` 里归档进 D1 `listening_events`（迁移 `0012_listening_events.sql`）：常用的曲目、艺人、专辑、时长、
+位置、听了多久单列，全部属性原样存成 JSON，主键按来源与事件自身的时刻、名称、曲目，exporter 重发不重复。
+
+回执：成功时 protobuf 请求回空体与 `Content-Type: application/x-protobuf`（空的 ExportLogsServiceResponse），JSON 请求回 `{}`；
+`Content-Type` 不是这两种回 415，解不出的 protobuf 或 JSON 回 400，状态核心暂时收不了回 503（exporter 会重发），其余同上表。

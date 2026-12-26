@@ -7,26 +7,32 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { parseArgs } from "node:util";
 import { JUDGE_SCHEMA, VERIFIER_SCHEMA } from "./verify-action/report.ts";
 import { childEnv, filterGrepOutput, inside, prepareInside, quote, readAllowed, realInside, sandboxed, writeInside } from "./verify-agent/guard.ts";
+import { installOidcAnthropicProvider, loadAnthropicOidcSdk, resolveVerifyAuth } from "./verify-agent/oidc.ts";
 import { PLAYBOOK } from "./verify-agent/playbook.ts";
 import { claimsTool, compareBaseTool, docsSyncTool, prDiffTool, runTestsTool, type Claim } from "./verify-agent/tools.ts";
 
 const HELP = `用法：node scripts/verify-agent.ts --role verifier|judge --prompt-file FILE [选项]
-用 pi（@earendil-works/pi-coding-agent 的 SDK）跑验证员 / 判定员（Verify Action 里是和 claude-code-action 对照的 B 组）。模型走 Anthropic API，
-钥匙经 --api-key-file 传（本地可用 ANTHROPIC_API_KEY）。结构化结果写进 GITHUB_OUTPUT 的 structured_output（没有就打印），
-用量与耗时写进 usage 与 GITHUB_STEP_SUMMARY。退出码 0 交了结果、1 没交或出错、2 参数错。
+用 pi（@earendil-works/pi-coding-agent 的 SDK）跑 Verify Action 的验证员 / 判定员。模型走 Anthropic API：
+CI 里走 GitHub OIDC 联合认证（--oidc-request-file + --federation-rule-id / --organization-id），本地可用 --api-key-file 或 ANTHROPIC_API_KEY。
+结构化结果写进 GITHUB_OUTPUT 的 structured_output（没有就打印），用量与耗时写进 usage 与 GITHUB_STEP_SUMMARY。退出码 0 交了结果、1 没交或出错、2 参数错。
 
-  --role verifier|judge     决定结果 schema 与可写目录
-  --prompt-file FILE        任务提示词（verify-action.ts prompt 的输出）；省略时读环境变量 PROMPT
-  --model PROVIDER/ID       默认 anthropic/claude-haiku-5-5；钥匙的环境变量按提供方取（ANTHROPIC_API_KEY、DEEPSEEK_API_KEY…）
-  --thinking LEVEL          off|minimal|low|medium|high|xhigh|max，默认 high
-  --out-dir DIR             验证员可写的产物目录（shots/、work/），judge 不写
-  --base REF                pr_diff 工具比对的目标分支，默认 origin/main
-  --pr N                    pr_view 工具读的 PR；读 GitHub 用 GITHUB_TOKEN（只留在本进程，不进 bash）
-  --timeout-min N           整轮上限，默认 20
-  --transcript FILE         把整轮事件写成 JSONL，复盘用
-  --api-key-file FILE       从文件读 Anthropic 钥匙并删掉文件（CI 里必须这样传）；本地可用 ANTHROPIC_API_KEY
-  --github-token-file FILE  同上，给 pr_view 的 GitHub 令牌；本地可用 GITHUB_TOKEN
-  --pi-sdk DIR              装了 pi SDK 的 node_modules 目录；默认依次试 PI_SDK_DIR（npm install --prefix 的目录）、npm 全局目录`;
+  --role verifier|judge      决定结果 schema 与可写目录
+  --prompt-file FILE         任务提示词（verify-action.ts prompt 的输出）；省略时读环境变量 PROMPT
+  --model PROVIDER/ID        默认 anthropic/claude-haiku-5-5；静态钥匙的环境变量按提供方取（ANTHROPIC_API_KEY、DEEPSEEK_API_KEY…）
+  --thinking LEVEL           off|minimal|low|medium|high|xhigh|max，默认 high
+  --out-dir DIR              验证员可写的产物目录（shots/、work/），judge 不写
+  --base REF                 pr_diff 工具比对的目标分支，默认 origin/main
+  --pr N                     pr_view 工具读的 PR；读 GitHub 用 GITHUB_TOKEN（只留在本进程，不进 bash）
+  --timeout-min N            整轮上限，默认 20
+  --transcript FILE          把整轮事件写成 JSONL，复盘用
+  --oidc-request-file FILE   从文件读 GitHub OIDC 请求凭据（{"url","token"}）并删掉文件（CI 走 OIDC 时必须这样传）
+  --federation-rule-id ID    Anthropic Workload Identity Federation 规则 ID（可由 ANTHROPIC_FEDERATION_RULE_ID 提供）
+  --organization-id ID       Anthropic 组织 ID（可由 ANTHROPIC_ORGANIZATION_ID 提供）
+  --service-account-id ID    Anthropic 服务账号 ID（可选，可由 ANTHROPIC_SERVICE_ACCOUNT_ID 提供）
+  --workspace-id ID          Anthropic 工作空间 ID（可选，可由 ANTHROPIC_WORKSPACE_ID 提供）
+  --api-key-file FILE        从文件读静态 API 钥匙并删掉文件；本地可用 ANTHROPIC_API_KEY（不走 OIDC 时）
+  --github-token-file FILE   同上，给 pr_view 的 GitHub 令牌；本地可用 GITHUB_TOKEN
+  --pi-sdk DIR               装了 pi SDK 的 node_modules 目录；默认依次试 PI_SDK_DIR（npm install --prefix 的目录）、npm 全局目录`;
 
 const OPTIONS = {
   role: { type: "string" },
@@ -39,6 +45,11 @@ const OPTIONS = {
   "timeout-min": { type: "string", default: "20" },
   transcript: { type: "string" },
   "pi-sdk": { type: "string" },
+  "oidc-request-file": { type: "string" },
+  "federation-rule-id": { type: "string" },
+  "organization-id": { type: "string" },
+  "service-account-id": { type: "string" },
+  "workspace-id": { type: "string" },
   "api-key-file": { type: "string" },
   "github-token-file": { type: "string" },
   help: { type: "boolean" },
@@ -79,29 +90,24 @@ if (!(timeoutMin > 0)) {
   process.exit(2);
 }
 
-// 环境变量删了 /proc/self/environ 里也还在：CI 里凭据只经文件进来，读完就删
-const fromFile = (file: string | undefined) => {
-  if (!file) return undefined;
-  const value = fs.readFileSync(file, "utf8").trim();
-  fs.rmSync(file, { force: true });
-  return value || undefined;
-};
 const [provider, modelId] = values.model.includes("/") ? [values.model.slice(0, values.model.indexOf("/")), values.model.slice(values.model.indexOf("/") + 1)] : ["anthropic", values.model];
-const keyEnv = `${provider.toUpperCase().replaceAll("-", "_")}_API_KEY`;
-const apiKey = fromFile(values["api-key-file"]) ?? process.env[keyEnv];
-const githubToken = fromFile(values["github-token-file"]) ?? process.env.GITHUB_TOKEN;
-delete process.env.ANTHROPIC_API_KEY;
-delete process.env[keyEnv];
-delete process.env.GITHUB_TOKEN;
-delete process.env.PROMPT;
-if (!apiKey) {
-  console.error(`没有 ${provider} 的钥匙：给 --api-key-file 或 ${keyEnv}`);
-  process.exit(2);
-}
-if (process.env.CI && !values["api-key-file"]) {
-  console.error("CI 里钥匙要经 --api-key-file 传，不走环境变量");
-  process.exit(2);
-}
+const { oidc: oidcConfig, apiKey, githubToken } = (() => {
+  try {
+    return resolveVerifyAuth({
+      provider,
+      oidcRequestFile: values["oidc-request-file"],
+      federationRuleId: values["federation-rule-id"],
+      organizationId: values["organization-id"],
+      serviceAccountId: values["service-account-id"],
+      workspaceId: values["workspace-id"],
+      apiKeyFile: values["api-key-file"],
+      githubTokenFile: values["github-token-file"],
+    });
+  } catch (caught) {
+    console.error(caught instanceof Error ? caught.message : String(caught));
+    process.exit(2);
+  }
+})();
 
 const cwd = process.cwd();
 const SKILL_DIR = path.join(path.dirname(fileURLToPath(import.meta.url)), "verify-agent", "skills");
@@ -133,7 +139,12 @@ const piPaths: { resolveToCwd: (file: string, cwd: string) => string; resolveRea
 const { createAgentSession, createBashToolDefinition, createWriteToolDefinition, DefaultResourceLoader, ModelRuntime, SessionManager, SettingsManager } = sdk;
 
 const modelRuntime = await ModelRuntime.create({ authPath: path.join(piStateDir, "auth.json"), modelsPath: path.join(piStateDir, "models.json") });
-await modelRuntime.setRuntimeApiKey(provider, apiKey);
+if (oidcConfig) {
+  const oidcSdk = await loadAnthropicOidcSdk(sdkDir);
+  installOidcAnthropicProvider(modelRuntime, oidcConfig, oidcSdk);
+} else {
+  await modelRuntime.setRuntimeApiKey(provider, apiKey!);
+}
 const model = modelRuntime.getModel(provider, modelId);
 if (!model) throw new Error(`pi 的模型表里没有 ${provider}/${modelId}`);
 // DeepSeek 的强度走 reasoning_effort（low / high / max），pi 按 baseUrl 也会探测出来；写明，免得升级后探测规则变了悄悄不发
@@ -186,7 +197,7 @@ const customTools = [
   ...(outDir ? [guardedWrite] : []),
   prDiffTool(toolContext),
   runTestsTool(toolContext),
-  ...(values.pr && githubToken
+  ...(role === "verifier" && values.pr && githubToken
     ? [
         {
           name: "pr_view",
@@ -217,12 +228,10 @@ const customTools = [
 
 const SYSTEM = `你在 pi 里运行，工具和 Claude Code 不同：
 - read / grep / find / ls：读文件与搜索（只读），只许读工作区、产物目录、临时目录与 pi 的 SDK 目录，以及 skill 目录 ${SKILL_DIR}；别处的文件用 bash 读。bash：跑命令，环境里没有任何令牌与密钥，GitHub CLI 用不了；${bwrap ? "已在 bubblewrap 沙箱里，只许写工作目录、$TMPDIR 与产物目录，" : ""}没有 WebFetch，读公开网页用 curl。
-- pr_diff：看这次改动，先 stat=true 看全貌再按文件看。run_tests：跑单测当证据，别自己拼 node --test 命令。${values.pr && githubToken ? "pr_view：读 PR 描述与标签。" : ""}${outDir ? `write：只能写进 ${outDir}。` : ""}
+- pr_diff：看这次改动，先 stat=true 看全貌再按文件看。run_tests：跑单测当证据，别自己拼 node --test 命令。${role === "verifier" && values.pr && githubToken ? "pr_view：读 PR 描述与标签。" : ""}${outDir ? `write：只能写进 ${outDir}。` : ""}
 - 你的模型 ID 是 ${modelId}，结果里的 model 字段照写。
 - 互不依赖的读与搜索在同一轮里并行调用。提示词里说「按给定的 JSON schema 交结果」，就是调用 submit_report 工具；不调它这一轮就算没交。
-- claims：登记要核对的声明。compare_base：同一条命令在 HEAD 与目标分支上各跑一次对照。docs_sync：查改了的说法在文档里有没有跟着改。
-
-${PLAYBOOK}`;
+- claims：登记要核对的声明。compare_base：同一条命令在 HEAD 与目标分支上各跑一次对照。docs_sync：查改了的说法在文档里有没有跟着改。${role === "verifier" ? `\n\n${PLAYBOOK}` : ""}`;
 
 const resourceLoader = new DefaultResourceLoader({
   cwd,
@@ -269,7 +278,7 @@ const { session } = await createAgentSession({
   thinkingLevel: values.thinking,
   modelRuntime,
   resourceLoader,
-  tools: ["read", "grep", "find", "ls", "bash", ...(outDir ? ["write"] : []), "pr_diff", "run_tests", "pr_view", "docs_sync", "compare_base", "claims", "submit_report"],
+  tools: ["read", "grep", "find", "ls", "bash", ...(outDir ? ["write"] : []), "pr_diff", "run_tests", ...(role === "verifier" ? ["pr_view"] : []), "docs_sync", "compare_base", "claims", "submit_report"],
   customTools,
   sessionManager: SessionManager.inMemory(cwd),
   settingsManager: SettingsManager.inMemory({ compaction: { enabled: true }, retry: { enabled: true, maxRetries: 3 } }),
@@ -280,16 +289,19 @@ const transcript = values.transcript ? fs.createWriteStream(values.transcript, {
 // 流式事件每次都带着整条消息，一轮能写出好几 GB；完整内容在 message_end 与工具事件里都有
 const STREAM_EVENTS = new Set(["message_update", "provider_stream_event", "tool_execution_update"]);
 const toolCounts = new Map<string, number>();
-session.subscribe((event: { type: string; toolName?: string; args?: unknown }) => {
+session.subscribe((event: { type: string; toolName?: string; args?: unknown; message?: { stopReason?: string; errorMessage?: string } }) => {
   if (!STREAM_EVENTS.has(event.type)) transcript?.write(`${JSON.stringify({ at: Date.now(), ...event })}\n`);
   if (event.type === "tool_execution_start" && event.toolName) {
     toolCounts.set(event.toolName, (toolCounts.get(event.toolName) ?? 0) + 1);
     console.error(`[tool] ${event.toolName} ${JSON.stringify(event.args).slice(0, 160)}`);
   }
+  if (event.type === "message_end" && event.message?.stopReason === "error" && event.message.errorMessage) {
+    console.error(`[error] ${event.message.errorMessage}`);
+  }
 });
 
-// 开跑前就把 PR 描述放进提示词：中档模型常常不去读，声明台账也要从描述里取
-if (!/\n描述：\n\s*\S/.test(prompt) && values.pr && githubToken) {
+// 开跑前就把 PR 描述放进提示词：中档模型常常不去读，声明台账也要从描述里取；judge 只看 bodyDigest 覆盖的提示词，不额外附全文
+if (role === "verifier" && !/\n描述：\n\s*\S/.test(prompt) && values.pr && githubToken) {
   const pull = await fetchPull();
   prompt += `\n\nPR 的标签与描述原文（开跑前读好的，不用再调 pr_view）：\n标签：${JSON.stringify(pull.labels.map((label) => label.name))}\n描述：\n${pull.body ?? ""}`;
 }
@@ -310,7 +322,13 @@ const bounded = async (text: string, ms: number) => {
 let error: unknown = null;
 try {
   await bounded(prompt, timeoutMin * 60_000);
-  if (!report && !timedOut) await bounded("你还没调用 submit_report。现在按 schema 调用它交结果，没跑成的检查如实写成 SKIPPED 或 notVerified。", FOLLOW_UP_MS);
+  if (!report && !timedOut)
+    await bounded(
+      role === "verifier"
+        ? "你还没调用 submit_report。现在按 schema 调用它交结果，没跑成的检查如实写成 SKIPPED 或 notVerified。"
+        : "你还没调用 submit_report。现在按 schema 调用它交结果。",
+      FOLLOW_UP_MS,
+    );
 } catch (caught) {
   error = caught;
 }

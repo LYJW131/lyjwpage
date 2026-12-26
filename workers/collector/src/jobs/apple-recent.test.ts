@@ -3,8 +3,9 @@ import test from "node:test";
 
 import { LISTENING_ELSEWHERE_HOLD_MS } from "@shared/limits";
 import { LISTENING_TRACE_JITTER_MS, LISTENING_TRACE_LAG_MS } from "@shared/pulse-listening";
+import { FakeStorage, installTestStorage } from "@shared/testing/fake-storage";
 
-import { ACTIVE_FOLLOW_MS, ACTIVE_HOLD_MS, ACTIVE_POLL_MS, appleRecentDue, followRecentTracks, IDLE_EVERY_MINUTES, maskOwnerName, nextPollAt, OWNER_ALIAS } from "./apple-recent";
+import { ACTIVE_FOLLOW_MS, ACTIVE_HOLD_MS, ACTIVE_POLL_MS, appleRecentDue, assemble, followRecentTracks, IDLE_EVERY_MINUTES, maskOwnerName, nextPollAt, OWNER_ALIAS } from "./apple-recent";
 
 const MINUTE = 60_000;
 const BOUNDARY = 29_000_000 * MINUTE;
@@ -98,4 +99,70 @@ test("真名在署名、标题和链接 slug 里都换成站名，其余字段�
   assert.equal(masked.items[2]?.link, `https://music.apple.com/cn/station/${OWNER_ALIAS}${encodeURIComponent("的电台")}/ra.u-1`);
   assert.deepEqual(masked.items[0]?.palette, ["#bc5692"]);
   assert.deepEqual(masked.container, { id: "pl.u-1", tracks: [{ id: "t", title: "群青", artist: "YOASOBI" }] });
+});
+
+test("自建歌单的资料库封面短暂缺失只短存，资料库恢复后很快自愈，命中后仍按长 TTL 缓存", async (t) => {
+  installTestStorage(new FakeStorage());
+  t.mock.timers.enable({ apis: ["Date"], now: BOUNDARY });
+  const originalFetch = globalThis.fetch;
+  const coverUrl = "https://store-035.blobstore.apple.com/sq-mq-us-035-000002/fe/6a/8e/cover";
+  let libraryCoverReady = false;
+  let libraryCalls = 0;
+
+  globalThis.fetch = (async (input) => {
+    const url = String(input);
+    if (url.includes("/v1/me/recent/played")) {
+      return Response.json({
+        data: [{
+          id: "pl.u-76oNl2mTW9rm6ZG",
+          href: "/v1/catalog/cn/playlists/pl.u-76oNl2mTW9rm6ZG",
+          attributes: {
+            name: "🥹🤩🥳",
+            curatorName: OWNER_ALIAS,
+            url: "https://music.apple.com/cn/playlist/pl.u-76oNl2mTW9rm6ZG",
+          },
+        }],
+      });
+    }
+    if (url.includes("include=library")) {
+      libraryCalls += 1;
+      return Response.json({
+        data: [
+          libraryCoverReady
+            ? { relationships: { library: { data: [{ attributes: { artwork: { url: coverUrl } } }] } } }
+            : { id: "pl.u-76oNl2mTW9rm6ZG" },
+        ],
+      });
+    }
+    if (url.includes("include=tracks")) {
+      return Response.json({ data: [{ relationships: { tracks: { data: [] } } }] });
+    }
+    throw new Error(`unexpected fetch: ${url}`);
+  }) as typeof fetch;
+
+  try {
+    const credentials = { developerToken: "dev", userToken: "user" };
+    const first = await assemble(credentials);
+    assert.equal(first.items[0]?.artwork, null);
+    assert.equal(libraryCalls, 1);
+
+    t.mock.timers.tick(MINUTE);
+    const cachedMiss = await assemble(credentials);
+    assert.equal(cachedMiss.items[0]?.artwork, null);
+    assert.equal(libraryCalls, 1, "短缓存窗口内不重复打上游");
+
+    libraryCoverReady = true;
+    t.mock.timers.tick(10 * MINUTE);
+    const healed = await assemble(credentials);
+    assert.equal(healed.items[0]?.artwork, coverUrl);
+    assert.equal(libraryCalls, 2);
+
+    t.mock.timers.tick(60 * MINUTE);
+    const cachedHit = await assemble(credentials);
+    assert.equal(cachedHit.items[0]?.artwork, coverUrl);
+    assert.equal(libraryCalls, 2, "命中封面仍走 12 小时缓存");
+  } finally {
+    globalThis.fetch = originalFetch;
+    installTestStorage(null);
+  }
 });

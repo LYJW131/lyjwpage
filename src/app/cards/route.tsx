@@ -25,6 +25,7 @@ import { PsPlusSprite } from "@/components/trophies/ps-plus";
 import { trophyRowKey } from "@/components/trophies/trophy-details";
 import { RenderClock } from "@/hooks/use-mounted-at";
 import { codingAgentRows } from "@/lib/coding-agents";
+import { PLAYSTATION_BASE_HEIGHT, VIBE_CODING_BASE_HEIGHT, playstationCardHeight, vibeCodingCardHeight } from "@/lib/readme-card-heights";
 import { trophiesTilePath } from "@/lib/paths";
 import { githubAvatarDataUri } from "@/lib/github-avatar-inline";
 import { artworkPlaceholders } from "@/lib/artwork-placeholder";
@@ -66,12 +67,9 @@ const FOCUS_HEIGHT = 46;
 const OUTAGE_HEIGHT = 74;
 const DIGEST_HEIGHT = 202;
 const QUEST_HEIGHT = 98;
-// Vibe Coding 卡底部每个 compact 代理占一行，行数跟着上报的代理变；按 FULL_WIDTH 在浏览器里量得。
-// 须与 src/components/live/vibecoding/compact-agents.tsx 的行高同步。
-const COMPACT_AGENT_ROW_PX = 57;
-const VIBE_CODING_BASE_HEIGHT = 724;
 
 type Status = <K extends StatusViewKey>(key: K) => Promise<FirstScreen<K>>;
+
 // still：内容不随时间变（聊天卡），不标抓取时间。
 // height：内容随数据增减行的卡按这次的数据给出高度，盖过 ReadmeCard.height。
 type Rendered = { element: ReactElement; sample: boolean; still?: boolean; height?: number };
@@ -278,7 +276,7 @@ const CARDS: Record<string, ReadmeCard> = {
     label: "Vibe Coding",
     width: FULL_WIDTH,
     height: VIBE_CODING_BASE_HEIGHT,
-    async render(status) {
+    async render(status, _site, now) {
       const [coding, codingNow, limits, history] = await Promise.all([
         status("coding"), status("codingNow"), status("limits"), status("limitsHistory"),
       ]);
@@ -286,14 +284,20 @@ const CARDS: Record<string, ReadmeCard> = {
       return {
         element: <VibeCodingCard fallback={coding} nowFallback={codingNow} limitsFallback={limits} historyFallback={history} />,
         sample: false,
-        height: VIBE_CODING_BASE_HEIGHT + rows.filter((row) => row.row === "compact").length * COMPACT_AGENT_ROW_PX,
+        height: vibeCodingCardHeight({
+          rows,
+          history: history.ok ? history.data : null,
+          resetCards: limits.ok ? (limits.data.claudeResetCards ?? null) : null,
+          now,
+          limitsServedAt: limits.ok ? limits.servedAt : undefined,
+        }),
       };
     },
   },
   playstation: {
     label: "PlayStation",
     width: FULL_WIDTH,
-    height: 835,
+    height: PLAYSTATION_BASE_HEIGHT,
     // 展开最近一个奖杯所在的游戏，和首页点「Latest」一样：先渲一遍找出展开的那格，取它的奖杯目录作 SWR 兜底再渲。
     async render(status, site, now) {
       const [summary, playing, playingNow] = await Promise.all([status("trophies"), status("playing"), status("playingNow")]);
@@ -315,6 +319,7 @@ const CARDS: Record<string, ReadmeCard> = {
       return {
         element: catalog ? <SWRConfig value={{ fallback: { [trophiesTilePath(ids!.split(","))]: catalog } }}>{block}</SWRConfig> : block,
         sample: false,
+        height: playstationCardHeight(catalog?.ok ? catalog.data.titles : null),
       };
     },
   },
@@ -329,7 +334,7 @@ const CARDS: Record<string, ReadmeCard> = {
   "site-status": {
     label: "LYJWPAGE",
     width: FULL_WIDTH,
-    height: 924,
+    height: 921,
     async render(status) {
       const [githubRepo, siteDeployments, cloudflareWorkers, health, server, reporters] = await Promise.all([
         status("githubRepo"),

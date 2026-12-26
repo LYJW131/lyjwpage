@@ -1,5 +1,6 @@
 import type { CodingAgentRow } from "@/lib/coding-agents";
 import type { VibeCodingLimit } from "@shared/types";
+import { FABLE_WEEKLY_SHARE_PERCENT, type ClaudeResetCards } from "@shared/vibecoding-limits";
 
 const LIMIT_WARN_PERCENT = 75;
 const LIMIT_ALERT_PERCENT = 90;
@@ -48,7 +49,7 @@ function isNamedLimit(limit: VibeCodingLimit, name: string) {
 
 function isSparkWindow(limit: VibeCodingLimit) {
   return (
-    limit.key.endsWith(".tertiary") ||
+    limit.key === "codex.tertiary" ||
     isNamedLimit(limit, "spark") ||
     isNamedLimit(limit, "bengalfox")
   );
@@ -82,8 +83,39 @@ function pickSlotLimit(limits: VibeCodingLimit[], slot: FeaturedLimitSlot) {
   return matched.find((limit) => limit.key.endsWith(".primary")) ?? matched[0] ?? null;
 }
 
-export function compactLimit(row: Pick<CodingAgentRow, "limits">, now: number) {
-  return busiestLimit(row.limits, now);
+function antigravityWeeklyLimit(limits: VibeCodingLimit[]) {
+  return (
+    limits.find((limit) => limit.label?.trim().toLowerCase() === "gemini weekly") ??
+    limits.find((limit) => isNamedLimit(limit, "gemini") && !isNamedLimit(limit, "argon") && !isSessionWindow(limit)) ??
+    limits.find((limit) => limit.key === "antigravity.primary" && !isNamedLimit(limit, "argon")) ??
+    null
+  );
+}
+
+export function compactLimitFor(id: string, limits: VibeCodingLimit[], now: number) {
+  if (id === "antigravity") {
+    return antigravityWeeklyLimit(limits) ?? busiestLimit(limits, now);
+  }
+  return busiestLimit(limits, now);
+}
+
+export function compactLimit(row: Pick<CodingAgentRow, "id" | "limits">, now: number) {
+  return compactLimitFor(row.id, row.limits, now);
+}
+
+const PINNED_COMPACT_ORDER: Readonly<Record<string, number>> = {
+  antigravity: 0,
+};
+
+export function sortCompactAgents<T extends Pick<CodingAgentRow, "id" | "limits">>(rows: readonly T[]): T[] {
+  return [...rows].sort((left, right) => {
+    const leftPin = Object.hasOwn(PINNED_COMPACT_ORDER, left.id) ? PINNED_COMPACT_ORDER[left.id]! : Infinity;
+    const rightPin = Object.hasOwn(PINNED_COMPACT_ORDER, right.id) ? PINNED_COMPACT_ORDER[right.id]! : Infinity;
+    if (leftPin !== rightPin) return leftPin - rightPin;
+    const leftUsed = compactLimit(left, 0)?.usedPercent ?? -1;
+    const rightUsed = compactLimit(right, 0)?.usedPercent ?? -1;
+    return rightUsed - leftUsed;
+  });
 }
 
 type FeaturedLimitRow =
@@ -121,7 +153,6 @@ export type WeeklyCap =
   | { session: VibeCodingLimit; sharePercent: number; note: string };
 
 // 条拉满对应周限额的百分比。Fable 是 50%；5 小时窗口按 lyjw 的经验值：Pro 与 Max 一周约 7 个窗口，Ultra 的 5 小时是 Pro 的 20 倍、周限额只有 10 倍，所以翻倍。没见过的套餐不画。
-const FABLE_WEEKLY_SHARE_PERCENT = 50;
 const SESSION_WEEKLY_SHARE_PERCENT: Readonly<Record<string, number>> = {
   "Pro": 100 / 7,
   "Max": 100 / 7,
@@ -281,3 +312,10 @@ export function nextCompactTickDelay(remain: number) {
 }
 
 export const LIMITS_SILENT = "Limits reporter is silent";
+
+export type ResetCardKind = keyof ClaudeResetCards;
+
+export function usableCardKinds(limits: VibeCodingLimit[], cards: ClaudeResetCards | null | undefined): ResetCardKind[] {
+  if (!cards) return [];
+  return (["fable", "standard"] as const).filter((kind) => cards[kind] > 0 && (kind !== "fable" || limits.some(isFableLimit)));
+}

@@ -46,12 +46,15 @@ export type ListeningPayload = {
 };
 
 export type LocalNowPlaying = {
-  source: "apple-music" | "homepod";
+  // apple-music 是 Mac Hub 读到的 Music.app；mac / omarchy 是那台机器上自己发 OTLP 播放事件的播放器（Ringo），存在独立的一格。
+  source: "apple-music" | "homepod" | "mac" | "omarchy";
   state: "playing" | "paused" | "stopped";
   title: string | null;
   artist: string | null;
   album: string | null;
   trackId: string | null;
+  // 播放器上报带 music.track.url 时解出的两位小写 Apple Music 店面代码，供目录按 ID 定位。
+  storefront?: string;
   artworkUrl: string | null;
   positionMs: number;
   durationMs: number;

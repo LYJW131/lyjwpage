@@ -6,6 +6,8 @@ import {
   type CatalogSong,
 } from "@shared/apple-music-lookup";
 import { cached } from "@shared/apple-cache";
+import { parseAppleMusicUrl } from "@shared/motion-artwork-url";
+import type { LocalNowPlaying } from "@shared/types";
 import { createHash } from "node:crypto";
 
 
@@ -61,11 +63,37 @@ export async function appleFetchRaw<T>(url: string, credentials: Credentials): P
   return (await response.json()) as T;
 }
 
+// 跨区目录按 ID 查只带 developer token：附带本区 Music-User-Token 在非本区店面会被 Apple 拒成 403。
+async function appleFetchCatalog<T>(url: string, developerToken: string): Promise<T | null> {
+  const response = await fetch(url, {
+    headers: {
+      Authorization: `Bearer ${developerToken}`,
+      Accept: "application/json",
+    },
+    cache: "no-store",
+    signal: AbortSignal.timeout(UPSTREAM_TIMEOUT_MS),
+  });
+
+  if (response.status === 404) return null;
+
+  if (!response.ok) {
+    const body = (await response.text()).slice(0, 300);
+    if (response.status === 401) {
+      throw new Error(`Apple Music 拒绝了 Worker 自签的 developer token（401，检查 APPLE_MUSIC_TEAM_ID / KEY_ID / PRIVATE_KEY 是否同一套）：${body}`);
+    }
+    throw new Error(`Apple Music 返回 ${response.status}：${body}`);
+  }
+
+  return (await response.json()) as T;
+}
+
 const TRACK_LINK_TTL_MS = 30 * 24 * 60 * 60 * 1000;
 // 新歌发行当天目录常搜不到、歌词也常晚几天才上，「没查到」「没歌词」不是定论，短存。
 const TRACK_MISS_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 // 同一曲目可能在多个专辑中重复收录；截短候选会漏掉正确版本。
 const SEARCH_LIMIT = 25;
+const CATALOG_SONG_ID_REGEX = /^\d{1,20}$/;
+const STOREFRONT_REGEX = /^[a-z]{2}$/;
 
 export type TrackLookup = {
   link: string;
@@ -92,7 +120,17 @@ export function trackLookupCacheKey(track: { title: string | null; artist: strin
   return "apple-music:track-lookup:v11:" + fitted;
 }
 
+export function trackIdLookupCacheKey(songId: string, storefront = appleStorefront()): string {
+  return `apple-music:track-id-lookup:v1:${storefront.toLowerCase()}:${songId}`;
+}
+
 type TrackIdentity = { title: string | null; artist: string | null; album: string | null };
+
+export type TrackLookupInput = TrackIdentity & {
+  source?: LocalNowPlaying["source"];
+  trackId?: string | null;
+  storefront?: string | null;
+};
 
 export function trackLookupFallback(track: TrackIdentity): TrackLookup {
   if (!track.title) return { link: "", artwork: null, id: null, songId: null, hasLyrics: false };
@@ -101,9 +139,58 @@ export function trackLookupFallback(track: TrackIdentity): TrackLookup {
   return { link, artwork: null, id: null, songId: null, hasLyrics: false };
 }
 
+// 只有播放器（Ringo，source 为 mac / omarchy）报的纯数字 trackId 是 Apple Music 目录单曲 ID；
+// Mac Hub（apple-music）和 HomePod 的 trackId 不是目录 ID，资料库私有 ID（i.xxx）也不走目录直查。
+function playerCatalogSongId(track: TrackLookupInput): string | null {
+  if (track.source !== "mac" && track.source !== "omarchy") return null;
+  const id = track.trackId?.trim();
+  return id && CATALOG_SONG_ID_REGEX.test(id) ? id : null;
+}
+
+function idLookupStorefronts(hinted: string | null | undefined): string[] {
+  const fallback = appleStorefront();
+  const normalized = hinted?.trim().toLowerCase();
+  if (normalized && STOREFRONT_REGEX.test(normalized) && normalized !== fallback) {
+    return [normalized, fallback];
+  }
+  return [fallback];
+}
+
+async function lookupTrackById(songId: string, storefront: string): Promise<TrackLookup> {
+  return cached<TrackLookup>(trackIdLookupCacheKey(songId, storefront), trackLookupTtlMs, async () => {
+    const developerToken = await appleDeveloperToken();
+    // ids= 在该店面不存在或已下架时回 200 空列表（单曲路径会回 404），relate=albums 一次带回专辑 ID。
+    const json = await appleFetchCatalog<{ data?: CatalogSong[] }>(
+      `https://api.music.apple.com/v1/catalog/${storefront}/songs?ids=${songId}&relate=albums`,
+      developerToken,
+    );
+    const hit = json?.data?.[0];
+    const link = hit?.attributes?.url ?? "";
+    const albumId =
+      hit?.relationships?.albums?.data?.[0]?.id ??
+      (link ? parseAppleMusicUrl(link)?.albumId ?? null : null);
+    return {
+      link,
+      artwork: hit?.attributes?.artwork?.url ?? null,
+      id: albumId,
+      songId: hit?.id ?? null,
+      hasLyrics: hit?.attributes?.hasLyrics === true,
+    };
+  });
+}
+
 // 查询失败时抛出，与「查过、目录里没有」区分开：后者会缓存，前者值得重试。
-export async function lookupTrack(track: TrackIdentity): Promise<TrackLookup> {
+export async function lookupTrack(track: TrackLookupInput): Promise<TrackLookup> {
   if (!track.title) return trackLookupFallback(track);
+  const songId = playerCatalogSongId(track);
+  if (songId) {
+    for (const storefront of idLookupStorefronts(track.storefront)) {
+      const byId = await lookupTrackById(songId, storefront);
+      if (byId.songId) {
+        return byId.link ? byId : { ...byId, link: trackLookupFallback(track).link };
+      }
+    }
+  }
   const terms = catalogSearchTerms(track.title, track.artist, track.album);
   const exact = await cached<TrackLookup>(trackLookupCacheKey(track), trackLookupTtlMs, async () => {
     const credentials = await resolveCredentials();

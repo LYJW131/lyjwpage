@@ -1,4 +1,6 @@
 import type { ActivityReport } from "@shared/activity";
+import type { PlayerEvent } from "@shared/ingest/player";
+import type { PlayerDevice } from "@shared/player-store";
 import type { ParsedAgentLimits } from "@shared/agent-limits-parse";
 import type { ReportedWorkouts, ServerStatus } from "@shared/types";
 
@@ -110,18 +112,36 @@ export type LimitHourRow = {
 
 export function limitHourRows(limits: ParsedAgentLimits, receivedAt: number): LimitHourRow[] {
   const hourAt = Math.floor(receivedAt / HOUR_MS) * HOUR_MS;
-  return limits.agents.flatMap((row) => row.limits.map((limit) => ({
-    agent: row.id,
-    key: limit.key,
-    hourAt,
-    label: limit.label,
-    group: limit.group,
-    windowMinutes: limit.windowMinutes,
-    usedPercent: limit.usedPercent,
-    resetsAt: limit.resetsAt,
-    plan: row.plan?.tier ?? null,
-    receivedAt,
-  })));
+  return limits.agents.flatMap((row) => {
+    if (row.accounts?.length) {
+      return row.accounts.flatMap((account) =>
+        account.limits.map((limit) => ({
+          agent: row.id,
+          key: account.id === "default" ? limit.key : `${account.id}:${limit.key}`,
+          hourAt,
+          label: account.id === "default" ? limit.label : (limit.label ? `${account.label} · ${limit.label}` : account.label),
+          group: limit.group,
+          windowMinutes: limit.windowMinutes,
+          usedPercent: limit.usedPercent,
+          resetsAt: limit.resetsAt,
+          plan: account.plan?.tier ?? null,
+          receivedAt,
+        })),
+      );
+    }
+    return row.limits.map((limit) => ({
+      agent: row.id,
+      key: limit.key,
+      hourAt,
+      label: limit.label,
+      group: limit.group,
+      windowMinutes: limit.windowMinutes,
+      usedPercent: limit.usedPercent,
+      resetsAt: limit.resetsAt,
+      plan: row.plan?.tier ?? null,
+      receivedAt,
+    }));
+  });
 }
 
 export function limitStatements(db: HistoryDb, rows: readonly LimitHourRow[]): HistoryStatement[] {
@@ -190,6 +210,31 @@ export function serverHourStatements(db: HistoryDb, status: ServerStatus): Histo
     Math.round(status.uptimeSeconds),
     status.observedAt,
   )];
+}
+
+// 主键按来源与事件自身的时刻、名称、曲目：exporter 遇到 503 会整批重发，重发的行原样忽略。
+const INSERT_LISTENING_EVENT = `INSERT OR IGNORE INTO listening_events(source, time_unix_nano, event, track_id, occurred_at,
+    track_name, artist_name, album_name, duration_ms, position_ms, heard_ms, service_name, service_version, attributes, received_at)
+  VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`;
+
+export function playerEventStatements(db: HistoryDb, device: PlayerDevice, events: PlayerEvent[], receivedAt: number): HistoryStatement[] {
+  return events.map((event) => db.prepare(INSERT_LISTENING_EVENT).bind(
+    device,
+    event.timeUnixNano,
+    event.event,
+    event.trackId,
+    event.occurredAt,
+    event.trackName,
+    event.artistName,
+    event.albumName,
+    event.durationMs,
+    event.positionMs,
+    event.heardMs,
+    event.serviceName,
+    event.serviceVersion,
+    JSON.stringify(event.attributes),
+    receivedAt,
+  ));
 }
 
 export async function runHistory(db: HistoryDb, statements: HistoryStatement[]): Promise<void> {

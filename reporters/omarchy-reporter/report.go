@@ -27,7 +27,10 @@ type envelope struct {
 	Version    int   `json:"version"`
 	ObservedAt int64 `json:"observedAt"`
 	Modules    struct {
-		Desktop *Desktop `json:"desktop"`
+		Desktop            *Desktop                 `json:"desktop"`
+		CodingUsage        *CodingUsageReport       `json:"codingUsage,omitempty"`
+		CodingActivity     *CodingActivityReport    `json:"codingActivity,omitempty"`
+		CodingTokenBuckets *CodingTokenBucketReport `json:"codingTokenBuckets,omitempty"`
 	} `json:"modules"`
 }
 
@@ -67,11 +70,16 @@ func desktopOf(w *activeWindow, names *appNames, uploaded func(*appIcon) bool) (
 	return d, info.icon
 }
 
-func encodeReport(d *Desktop, observedAt time.Time) ([]byte, error) {
+func encodeReport(d *Desktop, observedAt time.Time, coding *codingModules) ([]byte, error) {
 	var e envelope
 	e.Version = 1
 	e.ObservedAt = observedAt.UnixMilli()
 	e.Modules.Desktop = d
+	if coding != nil {
+		e.Modules.CodingUsage = coding.Usage
+		e.Modules.CodingActivity = coding.Activity
+		e.Modules.CodingTokenBuckets = coding.Buckets
+	}
 	return json.Marshal(e)
 }
 

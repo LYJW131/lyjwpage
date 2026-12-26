@@ -3,6 +3,7 @@ import { Header } from "@/components/header";
 import { WebPlayerProvider } from "@/components/web-player/web-player-provider";
 import { AppVersionCard } from "@/components/app-version-card";
 import { CardBoundary } from "@/components/card-boundary";
+import { ClawdPerch } from "@/components/clawd-perch";
 import { StaleTabReload } from "@/components/stale-tab-reload";
 import { ContactCard } from "@/components/contact-card";
 import { DevFakeDataToggle } from "@/components/dev-fake-data-toggle";
@@ -25,6 +26,7 @@ import { AgentStatusCard } from "@/components/live/agent-status-card";
 import { VibeCodingCard } from "@/components/live/vibecoding-card";
 import { WatchingRow } from "@/components/live/watching-card";
 import { Section } from "@/components/ui/section";
+import { MAINTENANCE, maintenanceResponse } from "@/lib/maintenance";
 import { artworkPlaceholders } from "@/lib/artwork-placeholder";
 import { inlineChargerIcon } from "@/lib/charger-icon-inline";
 import { desktopIconDataUri } from "@/lib/desktop-icon-inline";
@@ -74,7 +76,7 @@ const SLOT = {
   activity: "defer-offscreen-always md:col-span-2 [contain-intrinsic-size:auto_350px] md:[contain-intrinsic-size:auto_253px]",
   server: "defer-offscreen-always md:col-span-2 [contain-intrinsic-size:auto_281px]",
   agentStatus: "defer-offscreen-always [contain-intrinsic-size:auto_172px]",
-  vibeCoding: "defer-offscreen [contain-intrinsic-size:auto_1704px] md:[contain-intrinsic-size:auto_1032px]",
+  vibeCoding: "defer-offscreen [contain-intrinsic-size:auto_1511px] md:[contain-intrinsic-size:auto_953px]",
   playstation: "defer-offscreen-always md:col-span-2 [contain-intrinsic-size:auto_655px] md:[contain-intrinsic-size:auto_595px] lg:[contain-intrinsic-size:auto_525px]",
   godChat: "md:col-span-2",
   pulse: "defer-offscreen-always md:col-span-2 [contain-intrinsic-size:auto_559px] sm:[contain-intrinsic-size:auto_355px] lg:[contain-intrinsic-size:auto_363px]",
@@ -100,6 +102,7 @@ const READS = {
 } as const;
 
 export async function loader({ context }: Route.LoaderArgs) {
+  if (MAINTENANCE) throw maintenanceResponse();
   const site = context.get(siteContext);
   let degraded = false;
   const status = <K extends StatusViewKey>(key: K): Promise<FirstScreen<K>> =>
@@ -349,9 +352,11 @@ export default function Home({ loaderData }: Route.ComponentProps) {
                 />
               </CardBoundary>
 
+              <ClawdPerch />
+
               <div
                 id="watching"
-                className="mt-6 scroll-mt-28 border-t border-line pt-5 defer-offscreen-always [contain-intrinsic-size:auto_270px]"
+                className="scroll-mt-28 pt-3 defer-offscreen-always [contain-intrinsic-size:auto_270px]"
               >
                 <div className="mb-3 flex items-baseline justify-between">
                   <h3 className="text-sm font-medium">Recently Watched</h3>

@@ -339,3 +339,33 @@ test("pulse 前面几道很长被截断时，各道合计仍在最前", async ()
   assert.ok(json.indexOf('"totals"') < json.indexOf('"lanes"'));
   assert.match(json, /"coding":\{"humanSeconds":60,"agentSeconds":0,"bothSeconds":0\}/);
 });
+
+test("coding 视图省掉前端柱图用的 recentDays，多代理场景不截断靠后的 t3code 记录", async () => {
+  const recentDays = Array.from({ length: 14 }, (_, i) => ({ date: `2026-11-${String(i + 15).padStart(2, "0")}`, totalTokens: i * 1000 }));
+  const ids = ["antigravity", "claude", "codex", "cursor", "devin", "grok", "opencode", "pi", "t3code"];
+  const payload = {
+    updatedAt: Date.parse("2026-12-01T04:00:00Z"),
+    totals: { totalTokens: 100_000, apiEquivalentCostUSD: 12, costComplete: true, activeDays: 10, modelCount: 4, sessionCount: 50, inputTokens: 10, outputTokens: 10, cacheReadTokens: 10, cacheCreationTokens: 10, reasoningTokens: 0 },
+    topModels: [{ model: "gemini-4-neon", tokens: 50_000 }],
+    agents: ids.map((id) => ({
+      id,
+      sources: ["omarchy"],
+      models: ["gemini-4-neon"],
+      latestModel: "gemini-4-neon",
+      lastDay: { date: "2026-12-01", inputTokens: 10, outputTokens: 10, cacheReadTokens: 10, cacheCreationTokens: 0, totalTokens: 30, apiEquivalentCostUSD: 0, costComplete: false },
+      status: [{ source: "omarchy", state: "ok", collectedAt: Date.parse("2026-12-01T03:59:00Z"), error: null, warning: null }],
+      recentDays,
+      recentModels: [{ model: "gemini-4-neon", tokens: 30 }],
+      recentTokens7d: 30,
+      sessionCount: 5,
+    })),
+  };
+  const result = await run({ views: ["coding"] }, fakeIO(() => ({ ok: true, data: payload })));
+  const { json } = section(result.text, "coding");
+  assert.doesNotMatch(json, /…\[truncated\]$/);
+  const parsed = JSON.parse(json).data;
+  const t3 = parsed.agents.find((agent: { id: string }) => agent.id === "t3code");
+  assert.ok(t3);
+  assert.equal("recentDays" in t3, false);
+  assert.equal(t3.recentTokens7d, 30);
+});

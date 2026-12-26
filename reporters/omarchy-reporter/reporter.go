@@ -38,8 +38,9 @@ type reporter struct {
 	dir     string
 	names   *appNames
 	push    func(context.Context, []byte) error
-	bucket  *r2Bucket   // nil: icons are not uploaded
-	judge   *titleJudge // nil reports titles unjudged (tests only)
+	bucket  *r2Bucket        // nil: icons are not uploaded
+	judge   *titleJudge      // nil reports titles unjudged (tests only)
+	coding  *codingCollector // nil skips coding token collection (tests only)
 	poke    chan struct{}
 	onState func(status)
 	logf    func(string, ...any)
@@ -153,7 +154,12 @@ func (r *reporter) run(ctx context.Context) {
 				}
 			}
 		}
-		body, err := encodeReport(d, time.Now())
+		now := time.Now()
+		var coding *codingModules
+		if force && r.coding != nil {
+			coding = r.coding.collect(ctx, now)
+		}
+		body, err := encodeReport(d, now, coding)
 		if err == nil {
 			err = r.push(ctx, body)
 		}

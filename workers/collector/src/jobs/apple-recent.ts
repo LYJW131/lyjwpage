@@ -22,6 +22,8 @@ const MAX_TRACK_PAGES = 5;
 const PLAYABLE_TRACK_TYPES = new Set(["songs", "library-songs"]);
 // 资料库封面是预签名 URL，缓存期限必须短于签名有效期并留出分发余量。
 const LIBRARY_ARTWORK_TTL_MS = 12 * 60 * 60 * 1000;
+// 资料库服务抖动时 catalog 的 include=library 仍会回 200 但缺 relationships.library，空结果短存以便自愈。
+const LIBRARY_ARTWORK_MISS_TTL_MS = 10 * 60 * 1000;
 // 资料库歌单的曲目封面同样是预签名 URL。
 const CONTAINER_TTL_MS = LIBRARY_ARTWORK_TTL_MS;
 const USER_PLAYLIST_PREFIX = "pl.u-";
@@ -162,17 +164,21 @@ export function artworkPalette(artwork?: AppleArtwork): string[] {
 async function libraryPlaylistCover(id: string, credentials: Credentials): Promise<string | null> {
   if (!id.startsWith(USER_PLAYLIST_PREFIX)) return null;
   try {
-    const url = await cached(`apple-music:library-art:v1:${id}`, LIBRARY_ARTWORK_TTL_MS, async () => {
-      const rows = await appleFetchList<CatalogPlaylistWithLibrary>(
-        `https://api.music.apple.com/v1/catalog/${appleStorefront()}/playlists/${id}?include=library`,
-        credentials,
-      );
-      for (const copy of rows[0]?.relationships?.library?.data ?? []) {
-        const found = copy.attributes?.artwork?.url;
-        if (found) return found;
-      }
-      return "";
-    });
+    const url = await cached(
+      `apple-music:library-art:v1:${id}`,
+      (value) => (value ? LIBRARY_ARTWORK_TTL_MS : LIBRARY_ARTWORK_MISS_TTL_MS),
+      async () => {
+        const rows = await appleFetchList<CatalogPlaylistWithLibrary>(
+          `https://api.music.apple.com/v1/catalog/${appleStorefront()}/playlists/${id}?include=library`,
+          credentials,
+        );
+        for (const copy of rows[0]?.relationships?.library?.data ?? []) {
+          const found = copy.attributes?.artwork?.url;
+          if (found) return found;
+        }
+        return "";
+      },
+    );
     return url || null;
   } catch {
     return null;

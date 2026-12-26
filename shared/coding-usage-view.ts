@@ -35,6 +35,8 @@ export type CodingUsageViews = { view: CodingUsagePayload; year: CodingUsageYear
 
 export const CODING_TOP_MODELS = 10;
 export const CODING_AGENT_MODELS = 20;
+export const CODING_AGENT_RECENT_DAYS = 14;
+export const CODING_AGENT_RECENT_MODELS = 6;
 export const CODING_YEAR_KEEP_DAYS = 380;
 export const CODING_ACTIVE_WINDOW_MS = 5 * 60_000;
 
@@ -97,9 +99,13 @@ function dayTotals(date: string, totals: DayTotals): CodingUsageDayTotals {
   };
 }
 
-export function buildCodingUsageView(stored: StoredCodingUsage, updatedAt: number): CodingUsageViews {
+export function buildCodingUsageView(stored: StoredCodingUsage, updatedAt: number, windowAt = updatedAt): CodingUsageViews {
   const ids = [...new Set(CODING_USAGE_SOURCE_NAMES.flatMap((source) => Object.keys(stored[source] ?? {})))].sort();
-  const yearStart = zonedDay(updatedAt - (CODING_YEAR_KEEP_DAYS - 1) * DAY_MS, site.timezone);
+  const yearStart = zonedDay(windowAt - (CODING_YEAR_KEEP_DAYS - 1) * DAY_MS, site.timezone);
+  const recentDates = Array.from({ length: CODING_AGENT_RECENT_DAYS }, (_, index) =>
+    zonedDay(windowAt - (CODING_AGENT_RECENT_DAYS - 1 - index) * DAY_MS, site.timezone),
+  );
+  const recent7dStart = recentDates[CODING_AGENT_RECENT_DAYS - 7]!;
 
   const totals = emptyTotals();
   const byDate = new Map<string, DayTotals>();
@@ -142,6 +148,21 @@ export function buildCodingUsageView(stored: StoredCodingUsage, updatedAt: numbe
     const latestDate = dates.at(-1);
     const latestModel = dates.reverse().map((date) => ranked(days.get(date)!.models)[0]?.[0]).find((model) => model != null) ?? null;
 
+    const recentModelsMap = new Map<string, number>();
+    const recentDays = recentDates.map((date) => {
+      const day = days.get(date);
+      if (day) {
+        for (const [model, tokens] of day.models) {
+          recentModelsMap.set(model, (recentModelsMap.get(model) ?? 0) + tokens);
+        }
+      }
+      return { date, totalTokens: day?.totalTokens ?? 0 };
+    });
+    const recentTokens7d = recentDays
+      .filter((entry) => entry.date >= recent7dStart)
+      .reduce((sum, entry) => sum + entry.totalTokens, 0);
+    const sessionCount = agentSessions.length ? agentSessions.reduce((sum, value) => sum + value, 0) : null;
+
     agents.push({
       id,
       sources: roles.contributing,
@@ -149,6 +170,10 @@ export function buildCodingUsageView(stored: StoredCodingUsage, updatedAt: numbe
       latestModel,
       lastDay: latestDate ? dayTotals(latestDate, days.get(latestDate)!) : null,
       status,
+      recentDays,
+      recentModels: ranked(recentModelsMap).slice(0, CODING_AGENT_RECENT_MODELS).map(([model, tokens]) => ({ model, tokens })),
+      recentTokens7d,
+      sessionCount,
     });
   }
 
