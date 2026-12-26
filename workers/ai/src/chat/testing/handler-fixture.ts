@@ -22,7 +22,6 @@ export const PASS = (await issuePass("test-seal")).pass;
 
 export const unexpected = () => new Response("unexpected fetch", { status: 500 });
 
-// DeepSeek 两档不经 Anthropic 出口，直接走全局 fetch；测试把发往 DeepSeek 的请求交给 handle，其余照旧。
 function hostFetch(hosts: string[], handle: (request: Request) => Promise<Response>, rest: typeof fetch = async () => unexpected()): typeof fetch {
   return async (input, init) => {
     const request = new Request(input, init);

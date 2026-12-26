@@ -265,27 +265,52 @@ test("没有有效通行证就要 Turnstile：验过后下发通行证，通行�
   assert.equal((await ask({ humanPass: (await issuePass("other-secret")).pass })).status, 403);
 });
 
-test("Anthropic 按地区回 403 forbidden 时，告诉访客 Claude 在这里不可用，而不是说连接丢了", async (t) => {
+test("只有 Anthropic 档返回地区拦截 403 forbidden（嵌套与顶层正文）才提示 Claude 在这里不可用，DeepSeek 与其他 403 仍回通用错误", async (t) => {
   const original = globalThis.fetch;
   t.after(() => { globalThis.fetch = original; });
-  globalThis.fetch = modelFetch(async () => Response.json({ error: { type: "forbidden", message: "Request not allowed" } }, { status: 403 }));
-  const env: Env = {
-    PUBLIC_STATUS: { readStatus: async () => new Response("unused") },
-    AI_DEV: "true",
-    CHAT_FORCE_TIER: "haiku",
-    ANTHROPIC_API_KEY: "test-key",
-    DEEPSEEK_API_KEY: "test-deepseek",
-    TURNSTILE_SECRET_KEY: "test-turnstile",
-    CHAT_HISTORY_SECRET: "test-seal",
-    ALLOWED_ORIGINS: "https://lyjw.me",
-    CHAT_QUOTA: binding<ChatQuota>({ admitVisitor: async () => "ok" as const, admitTier: async () => "haiku" as const }),
-  };
   t.mock.method(console, "error", () => {});
-  const response = await handleChat(new Request("https://api.test/api/chat", {
-    method: "POST", body: JSON.stringify({ humanPass: PASS, anthropic: "allow", messages: [{ role: "user", content: "hello" }] }),
-  }), env, { readStatus: async () => new Response("unused"), readDoc: async () => new Response("unused") });
-  const events = (await response.text()).trim().split("\n").map((line) => JSON.parse(line) as GodChatEvent);
-  const text = events.flatMap((event) => (event.type === "text" ? [event.text] : [])).join("");
-  assert.match(text, /doesn't serve Claude in your region/);
-  assert.doesNotMatch(text, /connection to the heavens was lost/);
+
+  const ask403 = async (tier: "haiku" | "flash", body: Record<string, unknown>) => {
+    globalThis.fetch = modelFetch(async () => Response.json(body, { status: 403 }));
+    const env: Env = {
+      PUBLIC_STATUS: { readStatus: async () => new Response("unused") },
+      AI_DEV: "true",
+      CHAT_FORCE_TIER: tier,
+      ANTHROPIC_API_KEY: "test-key",
+      DEEPSEEK_API_KEY: "test-deepseek",
+      TURNSTILE_SECRET_KEY: "test-turnstile",
+      CHAT_HISTORY_SECRET: "test-seal",
+      ALLOWED_ORIGINS: "https://lyjw.me",
+      CHAT_QUOTA: binding<ChatQuota>({ admitVisitor: async () => "ok" as const, admitTier: async () => tier }),
+    };
+    const response = await handleChat(new Request("https://api.test/api/chat", {
+      method: "POST", body: JSON.stringify({ humanPass: PASS, anthropic: "allow", messages: [{ role: "user", content: "hello" }] }),
+    }), env, { readStatus: async () => new Response("unused"), readDoc: async () => new Response("unused") });
+    const events = (await response.text()).trim().split("\n").map((line) => JSON.parse(line) as GodChatEvent);
+    return events.flatMap((event) => (event.type === "text" ? [event.text] : [])).join("");
+  };
+
+  await t.test("Anthropic 嵌套 403 forbidden Request not allowed → 地区文案", async () => {
+    const text = await ask403("haiku", { error: { type: "forbidden", message: "Request not allowed" } });
+    assert.match(text, /doesn't serve Claude in your region/);
+    assert.doesNotMatch(text, /connection to the heavens was lost/);
+  });
+
+  await t.test("Anthropic 顶层 403 forbidden Request not allowed → 地区文案", async () => {
+    const text = await ask403("haiku", { type: "forbidden", message: "Request not allowed" });
+    assert.match(text, /doesn't serve Claude in your region/);
+    assert.doesNotMatch(text, /connection to the heavens was lost/);
+  });
+
+  await t.test("DeepSeek 档返回 403 forbidden → 通用错误，绝不回 Claude 地区文案", async () => {
+    const text = await ask403("flash", { error: { type: "forbidden", message: "Request not allowed" } });
+    assert.match(text, /connection to the heavens was lost/);
+    assert.doesNotMatch(text, /doesn't serve Claude in your region/);
+  });
+
+  await t.test("Anthropic 档返回非地区原因 403 → 通用错误", async () => {
+    const text = await ask403("haiku", { error: { type: "forbidden", message: "Permission denied" } });
+    assert.match(text, /connection to the heavens was lost/);
+    assert.doesNotMatch(text, /doesn't serve Claude in your region/);
+  });
 });

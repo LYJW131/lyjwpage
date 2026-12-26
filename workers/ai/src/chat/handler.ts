@@ -13,6 +13,7 @@ import {
 import { GOD_CHAT_DEFAULT_LINEUP, GOD_CHAT_DESIGN_TIER, GOD_CHAT_TIER_INFO, isGodChatTier, lineupTier, tierPlacement, type GodChatServedTier, type GodChatTier } from "@shared/god-chat-tiers";
 
 import { getAllowedOrigins } from "@shared/http-origins";
+import { object } from "@shared/json";
 import { aiDevEnabled, type Env } from "../runtime";
 import type { ToolIO } from "../tools/registry";
 import { readJsonBody, turnstilePassed, verifyTurnstile } from "./guard";
@@ -195,7 +196,8 @@ export async function handleChat(request: Request, env: Env, io: ToolIO, ctx?: P
           // 只记状态码、Anthropic 回的错误正文与 request id，不记请求：Observability 对 Error 只留调用栈，看不出是哪种拒绝。
           const detail = error instanceof Anthropic.APIError ? { status: error.status, requestId: error.requestID, message: error.message.slice(0, 500) } : undefined;
           console.error(`[god-chat] stream failed (${tier})`, ...(detail ? [JSON.stringify(detail)] : []), error);
-          emit({ type: "text", text: regionBlocked(error) ? REGION_BLOCKED_TEXT : "\n\n[The connection to the heavens was lost.]" });
+          const anthropicProvider = Boolean(design) || GOD_CHAT_TIER_INFO[tier].provider === "anthropic";
+          emit({ type: "text", text: regionBlocked(error, anthropicProvider) ? REGION_BLOCKED_TEXT : "\n\n[The connection to the heavens was lost.]" });
         }
       } finally {
         await record({ route: wanted, tier: saved.trace?.tier ?? tier, source: decision.source, scores: decision.scores, designSession: design?.sessionId, messages: history, reply, ...saved, ...(abort.signal.aborted && { outcome: "aborted" }) });
@@ -213,8 +215,18 @@ export async function handleChat(request: Request, env: Env, io: ToolIO, ctx?: P
 // Anthropic 按访客自己的 IP 判地区，不支持地区（如香港、大陆）回 403 forbidden "Request not allowed"，换出站位置绕不开。
 const REGION_BLOCKED_TEXT = "\n\n[Anthropic doesn't serve Claude in your region. The DeepSeek lineup still works.]";
 
-function regionBlocked(error: unknown): boolean {
-  return error instanceof Anthropic.APIError && error.status === 403 && String(error.type) === "forbidden";
+// DeepSeek 也共用 Anthropic SDK 客户端，必须限定 Anthropic 提供方与地区拦截原文；SDK 只把嵌套 error.error.type 写入 error.type，顶层正文须回退读 error.error。
+function regionBlocked(error: unknown, anthropicProvider: boolean): boolean {
+  if (!anthropicProvider || !(error instanceof Anthropic.APIError) || error.status !== 403) return false;
+  const body = object(error.error);
+  const nested = object(body?.error);
+  const type: string | null = error.type ?? (typeof body?.type === "string" ? body.type : null);
+  const message = typeof nested?.message === "string"
+    ? nested.message
+    : typeof body?.message === "string"
+      ? body.message
+      : error.message;
+  return type === "forbidden" && /request not allowed/i.test(message);
 }
 
 async function openedTurn(api: DesignApi, sessionId: string, signal: AbortSignal): Promise<SessionEvent[]> {

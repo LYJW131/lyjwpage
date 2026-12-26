@@ -57,6 +57,7 @@
 - Limits history reads StateHub DO; D1 archive-only (#742).
 - **Reset cards** live (#802, #806): lyjw states counts in chat → thread POSTs them; per-card expiry tracked: [[reset-card-counts]].
 - Visitor build guards relaxed (#710): [[visitor-build-relaxed]]. [[repo-history-slim]], [[chat-tiers]], [[do-physical-locations]].
+- Anthropic 403 `Request not allowed` is visitor-IP region block; `AnthropicEgress` DO retired (empty class kept in `workers/ai/src/retired.ts`): [[anthropic-region-block-visitor-ip]].
 - Workers alert emails stay as-is; `/image` 502s by design. Cron slots: [[core-heartbeat-slot-claim]], [[core-cron-internal-error]].
 - [[site-small-decisions]], [[limit-forecast-backtest]], [[desktop-cls-scrollbar]].
 - New model/source/Worker: update every sibling place incl. chat consent copy. iOS app paused.
