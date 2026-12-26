@@ -53,6 +53,8 @@ export type LocalNowPlaying = {
   artist: string | null;
   album: string | null;
   trackId: string | null;
+  // 播放器上报带 music.track.url 时解出的两位小写 Apple Music 店面代码，供目录按 ID 定位。
+  storefront?: string;
   artworkUrl: string | null;
   positionMs: number;
   durationMs: number;

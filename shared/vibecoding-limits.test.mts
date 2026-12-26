@@ -58,20 +58,34 @@ test("按 id 取限额：取到的带上收到时刻，没上报过或这份还�
     limits: [window],
     limitsError: null,
     authRefreshExpiresAt: 9_000,
+    accounts: [],
     limitsAt: 4_000,
   });
-  const none = { plan: null, limits: [], limitsError: null, authRefreshExpiresAt: null, limitsAt: null };
+  const none = { plan: null, limits: [], limitsError: null, authRefreshExpiresAt: null, accounts: [], limitsAt: null };
   assert.deepEqual(agentLimitsOf(stored, "cursor"), none);
   assert.deepEqual(agentLimitsOf(null, "claude"), none);
   assert.deepEqual(agentLimitsOf(stored, "constructor"), none);
 });
 
-test("布局键只看来源集合，读数变了不算布局变化", () => {
+test("布局键看来源集合与多账号数，单号切双号会触发重排，读数变了不算布局变化", () => {
   const row = { plan: null, limits: [window], limitsError: null, updatedAt: 1 };
   const a = agentLimitsLayoutKey({ agents: { codex: row, claude: row } });
   assert.equal(a, agentLimitsLayoutKey({ agents: { claude: { ...row, updatedAt: 9 }, codex: row } }));
   assert.notEqual(a, agentLimitsLayoutKey({ agents: { claude: row } }));
   assert.equal(agentLimitsLayoutKey(null), "[]");
+
+  const twoAccounts = {
+    ...row,
+    accounts: [
+      { id: "ultra", label: "Google AI Ultra", plan: { tier: "Google AI Ultra", label: "Google AI Ultra" }, limits: [window], limitsError: null },
+      { id: "pro", label: "Google AI Pro", plan: { tier: "Google AI Pro", label: "Google AI Pro" }, limits: [], limitsError: "expired" },
+    ],
+  };
+  assert.notEqual(
+    agentLimitsLayoutKey({ agents: { antigravity: row } }),
+    agentLimitsLayoutKey({ agents: { antigravity: twoAccounts } }),
+  );
+  assert.deepEqual(agentLimitsOf({ agents: { antigravity: twoAccounts } }, "antigravity").accounts, twoAccounts.accounts);
 });
 
 test("用卡判据：同一窗口里读数往下掉就是用卡，不看两封之间用得多快，卡前全是 Fable 用量时两种都返回", () => {

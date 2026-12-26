@@ -18,14 +18,15 @@ export type CodingAgentBrand = {
 };
 
 export const CODING_AGENTS = {
-  claude: { label: "Claude Code", icon: "anthropic", row: "featured" },
+  t3code: { label: "T3 Code", icon: "t3code", row: "featured" },
+  antigravity: { label: "Antigravity", icon: "antigravity", row: "compact" },
+  devin: { label: "Devin CLI", icon: "devin", row: "compact" },
   cursor: { label: "X Subscription", icon: "x", row: "compact" },
   codex: { label: "Codex", icon: "openai", row: "compact" },
+  claude: { label: "Claude Code", icon: "anthropic", row: "hidden" },
   grok: { label: "Grok Build", icon: "grok", row: "hidden" },
-  antigravity: { label: "Antigravity", icon: "antigravity", row: "compact" },
   opencode: { label: "OpenCode", icon: "opencode", row: "hidden" },
   pi: { label: "Pi", icon: "pi", row: "hidden" },
-  devin: { label: "Devin CLI", icon: "devin", row: "compact" },
 } as const satisfies Record<string, CodingAgentBrand>;
 
 const REGISTERED = Object.keys(CODING_AGENTS);
@@ -36,6 +37,7 @@ export function codingAgentBrand(id: string): CodingAgentBrand {
 
 const CODING_SOURCE_LABELS: Record<CodingUsageSource, string> = {
   mac: "Mac",
+  omarchy: "Omarchy",
   agents: "Account",
   "agents-otlp": "Cloud",
   "mac-otlp": "Mac",
@@ -43,9 +45,14 @@ const CODING_SOURCE_LABELS: Record<CodingUsageSource, string> = {
 };
 
 const ON_MAC: ReadonlySet<CodingUsageSource> = new Set(["mac", "mac-otlp"]);
+const ON_OMARCHY: ReadonlySet<CodingUsageSource> = new Set(["omarchy", "omarchy-otlp"]);
 
 export function codingSourceOnMac(source: CodingUsageSource): boolean {
   return ON_MAC.has(source);
+}
+
+export function codingSourceOnOmarchy(source: CodingUsageSource): boolean {
+  return ON_OMARCHY.has(source);
 }
 
 export function codingSourceLabel(source: CodingUsageSource): string {
@@ -89,8 +96,8 @@ export type CodingActivitySlots = { mac: CodingActivityEntry | null; omarchy: Co
 export function codingActivitySlots(activity: readonly CodingActivityEntry[], macDeclaredOffline: boolean): CodingActivitySlots {
   return {
     mac: macDeclaredOffline ? null : (activity.find((entry) => codingSourceOnMac(entry.source)) ?? null),
-    omarchy: activity.find((entry) => entry.source === "omarchy-otlp") ?? null,
-    remote: activity.find((entry) => !codingSourceOnMac(entry.source) && entry.source !== "omarchy-otlp") ?? null,
+    omarchy: activity.find((entry) => codingSourceOnOmarchy(entry.source)) ?? null,
+    remote: activity.find((entry) => !codingSourceOnMac(entry.source) && !codingSourceOnOmarchy(entry.source)) ?? null,
   };
 }
 

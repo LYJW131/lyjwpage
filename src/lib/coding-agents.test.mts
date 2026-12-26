@@ -28,6 +28,9 @@ function usageAgent(id: string, extra: Partial<CodingUsageAgentView> = {}): Codi
 }
 
 test("登记表：展示名、图标、行的种类；没登记的 id 用 id 当名字、占紧凑行", () => {
+  assert.deepEqual(codingAgentBrand("t3code"), { label: "T3 Code", icon: "t3code", row: "featured" });
+  assert.deepEqual(codingAgentBrand("claude"), { label: "Claude Code", icon: "anthropic", row: "hidden" });
+  assert.deepEqual(codingAgentBrand("codex"), { label: "Codex", icon: "openai", row: "compact" });
   assert.deepEqual(codingAgentBrand("grok"), { label: "Grok Build", icon: "grok", row: "hidden" });
   assert.equal(codingAgentBrand("opencode").row, "hidden");
   assert.deepEqual(codingAgentBrand("newagent"), { label: "newagent", icon: "newagent", row: "compact" });
@@ -36,14 +39,16 @@ test("登记表：展示名、图标、行的种类；没登记的 id 用 id 当
 
 test("行：三份按 id 并起来，只在一份里出现的也有一行，缺的那份如实为空；登记的按登记顺序在前", () => {
   const rows = codingAgentRows(
-    { agents: [usageAgent("zeta"), usageAgent("codex"), usageAgent("claude")] },
+    { agents: [usageAgent("zeta"), usageAgent("codex"), usageAgent("t3code")] },
     { agents: [{ id: "cursor", activity: [{ source: "agents", lastActivityAt: 2_000, model: "composer-2" }] }] },
     { agents: { grok: limitRow, claude: { ...limitRow, updatedAt: 6_000 } } },
   );
-  assert.deepEqual(rows.map((row) => row.id), ["claude", "cursor", "codex", "grok", "zeta"]);
-  const [claude, cursor, , grok] = rows;
+  assert.deepEqual(rows.map((row) => row.id), ["t3code", "cursor", "codex", "claude", "grok", "zeta"]);
+  const [t3code, cursor, , claude, grok] = rows;
+  assert.equal(t3code?.row, "featured");
   assert.equal(claude?.limitsAt, 6_000);
-  assert.equal(claude?.usage?.id, "claude");
+  assert.equal(claude?.row, "hidden");
+  assert.equal(claude?.usage, null);
   assert.deepEqual(claude?.activity, []);
   assert.equal(cursor?.usage, null);
   assert.equal(cursor?.limitsAt, null);
@@ -80,12 +85,13 @@ test("活动灯：本机与远端各占一格、可同时亮；Mac 亲口离线�
   assert.deepEqual(codingActivitySlots([], false), { mac: null, omarchy: null, remote: null });
 });
 
-test("Omarchy 有自己的槽：和云端同时在跑时两边都留下，Mac 离线也不作废", () => {
+test("Omarchy 有自己的槽：omarchy 与 omarchy-otlp 都进 omarchy 槽，和云端同时在跑时两边都留下，Mac 离线也不作废", () => {
   const activity = [
-    { source: "omarchy-otlp", lastActivityAt: 9_000, model: "claude-opus-5-5" },
+    { source: "omarchy", lastActivityAt: 9_500, model: "gemini-4-neon" },
     { source: "agents-otlp", lastActivityAt: 8_000, model: "claude-opus-5-5" },
   ] as const;
   assert.deepEqual(codingActivitySlots([...activity], true), { mac: null, omarchy: activity[0], remote: activity[1] });
+  assert.equal(codingSourceLabel("omarchy"), "Omarchy");
   assert.equal(codingSourceLabel("omarchy-otlp"), "Omarchy");
 });
 

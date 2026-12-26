@@ -13,6 +13,7 @@ test("线上出现过的模型 ID 都认得出厂商", () => {
   const cases: Array<[string, string]> = [
     ["claude-opus-5-5", "Anthropic"],
     ["claude-4.5-opus-high-thinking", "Anthropic"],
+    ["swe-2-1", "Devin"],
     ["swe-2-max", "Devin"],
     ["remote-magpie/devin/swe-2", "Devin"],
     ["gpt-6.1-sol", "OpenAI"],

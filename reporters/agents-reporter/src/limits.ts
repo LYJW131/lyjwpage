@@ -3,7 +3,7 @@ import { readFile } from "node:fs/promises";
 import { refreshClaudeOauth } from "./claude-oauth.js";
 import { config, type AgentId } from "./config.js";
 import { failure, info, recovered } from "./log.js";
-import { fetchAntigravity, rowFromAntigravityQuota } from "./providers/antigravity.js";
+import { fetchAntigravity, rowFromAntigravityFixture } from "./providers/antigravity.js";
 import {
   fetchClaude,
   isClaudeAuthExpired,
@@ -38,7 +38,7 @@ function rowFromFixture(id: AgentId, body: unknown): AgentRow | null {
     case "codex":
       return rowFromCodexUsage(body);
     case "antigravity":
-      return rowFromAntigravityQuota(body);
+      return rowFromAntigravityFixture(body);
     case "cursor":
       return rowFromCursorResponses(body);
     case "devin":
@@ -95,6 +95,10 @@ export async function collectAgents(ids: readonly AgentId[] = config.agentIds): 
     if (!row) continue;
     if (row.limitsError) failure(`limits:${id}`, new Error(row.limitsError));
     else recovered(`limits:${id}`);
+    for (const account of row.accounts ?? []) {
+      if (account.limitsError) failure(`limits:${id}:${account.id}`, new Error(account.limitsError));
+      else recovered(`limits:${id}:${account.id}`);
+    }
     agents.push(row);
   }
   return agents;

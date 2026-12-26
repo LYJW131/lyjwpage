@@ -35,9 +35,9 @@ RUN set -eu; \
   tar --strip-components=1 -xzf /tmp/cursor.tgz -C "$D"; rm -f /tmp/cursor.tgz; \
   chmod -R a+rX /opt/cursor-agent; \
   ln -sf "$D/cursor-agent" /usr/local/bin/agent; ln -sf /usr/local/bin/agent /usr/local/bin/cursor-agent
-ARG AGY_VERSION=1.4.5-4952523841339392
-ARG AGY_SHA512_AMD64=fd30e8d256e28c4a6d0f5fddaa0f74b47c8c5a8e9fa2285cb03f85093e90eca0406f1c2fa57a0386bb820e21ed427e27c2315a01453dfda401c2223b2639ab30
-ARG AGY_SHA512_ARM64=cf60004b48015a2737dcb56ce11227fef3a722f2e9329c13318e290951e350c395118bd8680c1042b2fdee9d2ead05fb84bb2596fa2d0012a44bc068655d34eb
+ARG AGY_VERSION=1.5.22-5241614164164608
+ARG AGY_SHA512_AMD64=eeaee801572073a8fa8c1b9faaac62fd2d7e9b76e8b9bd27d5f14707cfa5c64ee8661e08e57ebba8a25efe0714c5fe9d029a29e0412c352eb6714c9699d1fb35
+ARG AGY_SHA512_ARM64=c42f8dbf045f4041634155bcc42ad8297cbe34bf6c3e08da87cb31d9b857556496dc6bb06c57ada81e6010457c750008bacd7a4d6d599b3c951870681a857f2b
 RUN set -eu; \
   case "$(uname -m)" in \
     x86_64) U=linux-x64/cli_linux_x64.tar.gz; H=$AGY_SHA512_AMD64 ;; \
@@ -48,9 +48,9 @@ RUN set -eu; \
   echo "$H  /tmp/agy.tgz" | sha512sum -c -; \
   tar xzf /tmp/agy.tgz -C /tmp; mv /tmp/antigravity /usr/local/bin/agy; chmod 755 /usr/local/bin/agy; rm -f /tmp/agy.tgz
 # 官方安装脚本把程序装进 $HOME/.local/share/devin，与凭据同目录，会被 /data 卷遮住；按版本化地址自己下载、校验 sha256。
-ARG DEVIN_VERSION=3000.11.92
-ARG DEVIN_SHA256_X86_64=2d829139682e038cf122510f1170eee3d7060bcc7ebf92445cbc5d28c9fbcfa0
-ARG DEVIN_SHA256_AARCH64=881e83b0df06dd57a307004e299407c2c3745f288546e0a339a67fbebe7cb6c0
+ARG DEVIN_VERSION=3000.15.14
+ARG DEVIN_SHA256_X86_64=d219f885ed601d1424ae2ecdf5b37441cf60f15a38a4961d2a6f0b41ec913f28
+ARG DEVIN_SHA256_AARCH64=66a84d89ffff16bb0c4acdd8597102d752b3f4bf4ab53ff249637ac6ec698f87
 RUN set -eu; \
   case "$(uname -m)" in \
     x86_64) T=x86_64-unknown-linux; H=$DEVIN_SHA256_X86_64 ;; \
