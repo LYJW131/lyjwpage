@@ -12,7 +12,8 @@ export const MAP_AREA = MW * MH;
 export const STRETCH = 1.3;
 
 const SOLVE_ITERATIONS = 3000;
-const LLOYD_UNTIL = 1500;
+const LLOYD_STEPS = 500;
+const WEIGHT_STEPS_PER_MOVE = 3;
 const ADAPT_TOLERANCE_PCT = 0.005;
 
 export const RECT: Polygon = [[MX, MY], [MX + MW, MY], [MX + MW, MY + MH], [MX, MY + MH]];
@@ -87,28 +88,20 @@ function finish(sites: Point[], weights: number[], targets: number[]): Solved {
   return { sites, weights, polys, areas: polys.map(cellArea), targets };
 }
 
-// 与 LYJW131 生成脚本的 solve 逐步一致：同一种子、同一份份额得到同一张图，lyjw 选定的 seed 2290 才复现得出来。
-export function solveSeed(seedIndex: number, cells: readonly ShareCell[]): Solved {
-  const targets = targetsOf(cells);
-  const targetsS = targets.map((t) => t * STRETCH);
+export function solveSeed(seedIndex: number, cells: readonly ShareCell[], lloydSteps = LLOYD_STEPS): Solved {
   let seed = seedIndex * 7919 + 13;
   const rnd = () => (seed = (seed * 1664525 + 1013904223) % 4294967296) / 4294967296;
-  let sites: Point[] = cells.map(() => [MX + rnd() * MW, (MY + rnd() * MH) * STRETCH]);
-  const weights = cells.map(() => 0);
-  for (let it = 0; it < SOLVE_ITERATIONS; it++) {
-    const polys = buildPolys(sites, weights);
-    for (let i = 0; i < cells.length; i++) weights[i] += (0.35 * (targetsS[i] - cellArea(polys[i]))) / 6;
-    if (it % 3 === 2 && it < LLOYD_UNTIL) sites = sites.map((s, i) => (polys[i].length >= 3 ? centroid(polys[i]) : s));
-  }
-  return finish(sites, weights, targets);
+  const sites = cells.map((): Point => [MX + rnd() * MW, (MY + rnd() * MH) * STRETCH]);
+  return refit(sites, cells.map(() => 0), cells, new Set(cells.keys()), lloydSteps);
 }
 
-// 站点不动，只迭代权重贴合新份额；movable 里的站点（新插进来的模型和 other）在前半程做 Lloyd 松弛，别的格子不挪位置。
+// 只移动 movable 中的站点。松弛结束后仍要迭代权重，直到面积贴合份额。
 export function refit(
   sitesIn: readonly Point[],
   weightsIn: readonly number[],
   cells: readonly ShareCell[],
   movable: ReadonlySet<number> = new Set(),
+  lloydSteps = LLOYD_STEPS,
 ): Solved {
   const targets = targetsOf(cells);
   const targetsS = targets.map((t) => t * STRETCH);
@@ -117,7 +110,7 @@ export function refit(
   const tolerance = (ADAPT_TOLERANCE_PCT / 100) * MAP_AREA * STRETCH;
   for (let it = 0; it < SOLVE_ITERATIONS; it++) {
     const polys = buildPolys(sites, weights);
-    const relaxing = movable.size > 0 && it < LLOYD_UNTIL;
+    const relaxing = movable.size > 0 && it < lloydSteps * WEIGHT_STEPS_PER_MOVE;
     let worst = 0;
     for (let i = 0; i < cells.length; i++) {
       const diff = targetsS[i] - cellArea(polys[i]);
@@ -125,7 +118,9 @@ export function refit(
       weights[i] += (0.35 * diff) / 6;
     }
     if (!relaxing && worst <= tolerance) break;
-    if (relaxing && it % 3 === 2) for (const i of movable) if (polys[i].length >= 3) sites[i] = centroid(polys[i]);
+    if (relaxing && (it + 1) % WEIGHT_STEPS_PER_MOVE === 0) {
+      for (const i of movable) if (polys[i].length >= 3) sites[i] = centroid(polys[i]);
+    }
   }
   return finish(sites, weights, targets);
 }

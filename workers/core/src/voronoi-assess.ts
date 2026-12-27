@@ -25,15 +25,19 @@ export type ScoreParts = {
   edge: number;
   wedge: number;
   span: number;
+  label: number;
 };
 
 export type WedgeAt = { cell: number; at: "t" | "b" | "l" | "r" | "triangle" };
 
 export type Scored = { score: number; parts: ScoreParts; errMaxPct: number; minEdge: number; minAngle: number; wedges: WedgeAt[]; spans: number[] };
 
-// 越低越好；系数与 LYJW131 生成脚本的 scoreOf 一致，是 lyjw 反复调过的定稿，改了会选出另一类布局。
-export function scoreLayout({ polys, areas, targets }: Pick<Solved, "polys" | "areas" | "targets">): Scored {
-  const p: ScoreParts = { treemap: 0, junction: 0, cluster: 0, center: 0, sliver: 0, edge: 0, wedge: 0, span: 0 };
+// 分数越低越好。名字放不下时按份额扣分，图例仍有全名，不能因此淘汰整张图。
+export function scoreLayout({ polys, areas, targets }: Pick<Solved, "polys" | "areas" | "targets">, labels: readonly CellLabel[] = []): Scored {
+  const p: ScoreParts = { treemap: 0, junction: 0, cluster: 0, center: 0, sliver: 0, edge: 0, wedge: 0, span: 0, label: 0 };
+  labels.forEach((label, i) => {
+    if (label.show && !label.nameSize) p.label += (targets[i] / MAP_AREA) * 100;
+  });
   const errMaxPct = Math.max(...areas.map((a, i) => (Math.abs(a - targets[i]) / MAP_AREA) * 100));
   const edges = new Map<string, { L: number; a: Point; b: Point; cells: number[] }>();
   polys.forEach((poly, i) => poly.forEach((a, k) => {
@@ -125,55 +129,20 @@ function spanAt(p: Polygon, y: number): [number, number] {
   return xs.length < 2 ? [0, 0] : [Math.min(...xs), Math.max(...xs)];
 }
 
-function inside(p: Polygon, x: number, y: number): boolean {
-  let s = 0;
-  for (let i = 0; i < p.length; i++) {
-    const a = p[i], b = p[(i + 1) % p.length];
-    const c = Math.sign((b[0] - a[0]) * (y - a[1]) - (b[1] - a[1]) * (x - a[0]));
-    if (c !== 0) {
-      if (s === 0) s = c;
-      else if (c !== s) return false;
-    }
-  }
-  return true;
-}
-
-// 不可达极点（近似）：格点里离各条边最远的点，标签放这里比放质心稳。
-export function pole(p: Polygon): Point {
-  const xs = p.map((v) => v[0]), ys = p.map((v) => v[1]);
-  const [x0, x1, y0, y1] = [Math.min(...xs), Math.max(...xs), Math.min(...ys), Math.max(...ys)];
-  let best = centroid(p), bd = -1;
-  for (let gx = 0; gx <= 40; gx++) for (let gy = 0; gy <= 24; gy++) {
-    const x = x0 + ((x1 - x0) * gx) / 40, y = y0 + ((y1 - y0) * gy) / 24;
-    if (!inside(p, x, y)) continue;
-    let d = 1e9;
-    for (let i = 0; i < p.length; i++) {
-      const a = p[i], b = p[(i + 1) % p.length];
-      const L = Math.hypot(b[0] - a[0], b[1] - a[1]);
-      if (L < 1e-6) continue;
-      d = Math.min(d, Math.abs((b[0] - a[0]) * (y - a[1]) - (b[1] - a[1]) * (x - a[0])) / L);
-    }
-    if (d > bd) {
-      bd = d;
-      best = [x, y];
-    }
-  }
-  return best;
-}
-
 export type CellLabel = { at: Point; nameSize: 13 | 11 | null; show: boolean };
 
-// 小格（<5%）整格留白交给图例；大格先试 13px 名字+百分比，放不下降到 11px，再放不下只写百分比。
+// 凸多边形里矩形的四角都在格内，整行就不会越界。以质心为锚，避免宽格的文字偏向最厚的一端。
 export function labelFor(poly: Polygon, name: string, sharePct: number): CellLabel {
-  const at = pole(poly);
+  const at = centroid(poly);
   if (sharePct < SMALL_SHARE_PCT) return { at, nameSize: null, show: false };
-  const [px, py] = at;
-  const fits = (w: number, rows: number[]) => rows.every((y) => {
-    const [a, b] = spanAt(poly, y);
-    return Math.min(px - a, b - px) * 2 >= w + 12;
+  const [x, y] = at;
+  const fits = (width: number, halfHeight: number) => [y - halfHeight, y + halfHeight].every((row) => {
+    const [left, right] = spanAt(poly, row);
+    return Math.min(x - left, right - x) >= width / 2 + 6;
   });
-  const nameSize = ([13, 11] as const).find((f) => fits(name.length * f * 0.6, [py - f, py - 2, py + 14])) ?? null;
-  return { at, nameSize, show: true };
+  const percentWidth = (sharePct.toFixed(1).length + 1) * 12 * 0.62;
+  const nameSize = ([13, 11] as const).find((size) => fits(Math.max(name.length * size * 0.62, percentWidth), 18)) ?? null;
+  return { at, nameSize, show: nameSize !== null || fits(percentWidth, 10) };
 }
 
 export type HardIssue = "area" | "vanished" | "short-edge" | "span" | "wedge" | "label";
@@ -181,11 +150,11 @@ export type HardIssue = "area" | "vanished" | "short-edge" | "span" | "wedge" | 
 export type Assessment = Scored & { hard: HardIssue[]; occurrences: string[]; labels: CellLabel[] };
 
 export function assess(solved: Solved, cells: readonly ShareCell[]): Assessment {
-  const scored = scoreLayout(solved);
   const total = cells.reduce((sum, c) => sum + c.tokens, 0);
   const labels = solved.polys.map((poly, i) => (poly.length >= 3
     ? labelFor(poly, cells[i].model, (cells[i].tokens / total) * 100)
     : { at: [0, 0] as Point, nameSize: null, show: false }));
+  const scored = scoreLayout(solved, labels);
   const model = (i: number) => cells[i].model;
   const occurrences: string[] = [];
   if (scored.errMaxPct > AREA_TOLERANCE_PCT) occurrences.push("area");
@@ -202,7 +171,7 @@ export function assess(solved: Solved, cells: readonly ShareCell[]): Assessment 
     occurrences.push(n === 1 ? base : `${base}#${n}`);
   }
   labels.forEach((label, i) => {
-    if (label.show && label.nameSize === null) occurrences.push(`label:${model(i)}`);
+    if (!label.show && (cells[i].tokens / total) * 100 >= SMALL_SHARE_PCT) occurrences.push(`label:${model(i)}`);
   });
   const hard = [...new Set(occurrences.map((key) => key.split(":")[0] as HardIssue))];
   return { ...scored, hard, occurrences, labels };
