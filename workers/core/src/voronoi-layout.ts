@@ -23,7 +23,6 @@ export {
   assess,
   labelFor,
   newHardIssues,
-  pole,
   scoreLayout,
   softDegraded,
   type Assessment,

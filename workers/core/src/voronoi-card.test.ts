@@ -70,6 +70,39 @@ test("名次互换不改结构，颜色跟着模型走，图例按最新份额�
   assert.ok(fit.assessment.errMaxPct <= 0.05);
 });
 
+test("中等份额的长模型名放不下时仍可重排，主格写全名，细长格不再挤在边上", () => {
+  const bySlot = cellsOf([
+    ["claude-opus-5-5", 54.38], ["claude-opus-5", 10.78], ["swe-2-max", 6.45], ["gpt-6.3-astra", 9.00],
+    ["deepseek-flash", 5.01], ["claude-sonnet-5-5", 4.44], ["gemini-4-neon", 27.75], ["other", 29.02],
+  ]);
+  const before = fitLayout(INITIAL_VORONOI_LAYOUT, bySlot);
+  const cells = [...bySlot.slice(0, -1).sort((a, b) => b.tokens - a.tokens), bySlot[7]];
+  const result = relayoutRound({
+    ...steadyState(before.layout),
+    search: { cells, next: SEARCH_SEEDS - 99, best: null, startedAt: NOW - 3600_000, hard: true },
+  }, cells, NOW);
+  assert.equal(result.event.kind, "relayout");
+  const after = fitLayout(result.state.layout, cells);
+  assert.deepEqual(after.assessment.hard, []);
+  assert.ok(after.assessment.parts.sliver < before.assessment.parts.sliver);
+  assert.ok(after.assessment.errMaxPct <= 0.05);
+  const svg = renderVoronoiCard(after, { totalTokens: 146.83 * B, apiEquivalentCostUSD: 64_109, activeDays: 346 });
+  const [map, legend] = svg.split("</g>");
+  assert.match(map, />claude-opus-5-5</);
+  assert.match(map, />gemini-4-neon</);
+  assert.match(map, />7\.3%</);
+  assert.match(map, />6\.1%</);
+  assert.match(legend, />gpt-6\.3-astra</);
+  assert.equal(relayoutRound(result.state, cells, NOW + 300_000).event.kind, "steady");
+});
+
+test("狭窄格放不下百分比时不越界，不能拿图例替代必需的占比", () => {
+  const cells = cellsOf([["gpt-6.3-astra", 6], ["other", 94]]);
+  const { assessment } = fitLayout(stripLayout(cells), cells);
+  assert.equal(assessment.labels[0].show, false);
+  assert.ok(assessment.occurrences.includes("label:gpt-6.3-astra"));
+});
+
 test("统计列与周卡同一网格，图例的小用量按 K 显示，与周卡同一格式", () => {
   const small = REFERENCE.map((c) => (c.model === "claude-fable-5" ? { ...c, tokens: 30_000 } : c));
   const svg = renderVoronoiCard(fitLayout(INITIAL_VORONOI_LAYOUT, small), { totalTokens: 57.4 * B, apiEquivalentCostUSD: 32_000, activeDays: 280 });

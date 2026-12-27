@@ -16,7 +16,8 @@ export const RELAYOUT_COOLDOWN_MS = 86_400_000;
 export const FAILED_SEARCH_RETRY_MS = 86_400_000;
 // 新布局要比当前好 30% 以上才换，免得两个差不多的解来回跳。
 export const RELAYOUT_GAIN = 0.3;
-// 一个种子约 7ms CPU；一轮定时任务只跑一段，SEARCH_SEEDS 个种子分几轮跑完，不让单次调用逼近 Worker 的 CPU 上限。
+// 站点反复移向质心会让不同种子收敛到相似的布局。搜索只做少量松弛，保留形状差异。
+const SEARCH_LLOYD_STEPS = 4;
 export const SEARCH_CHUNK = 400;
 
 export type SearchBest = { seed: number; score: number; sites: Point[]; weights: number[] };
@@ -52,7 +53,7 @@ function runChunk(search: SearchProgress, chunk: number): SearchProgress {
   let best = search.best;
   const end = Math.min(search.next + chunk, SEARCH_SEEDS + 1);
   for (let seed = search.next; seed < end; seed++) {
-    const solved = solveSeed(seed, search.cells);
+    const solved = solveSeed(seed, search.cells, SEARCH_LLOYD_STEPS);
     const assessment = assess(solved, search.cells);
     if (assessment.hard.length > 0) continue;
     if (!best || assessment.score < best.score) best = { seed, score: assessment.score, sites: solved.sites, weights: solved.weights };
