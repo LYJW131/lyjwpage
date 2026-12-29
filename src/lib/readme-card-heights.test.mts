@@ -82,7 +82,7 @@ test("vibeCodingCardHeight：按实际渲染的 featured 主面板与 compact �
     ],
   });
   assert.equal(
-    vibeCodingCardHeight({ rows: [t3Row, twoAccountsAgy, compactRow("devin")], history: null, resetCards: null, now: NOW }),
+    vibeCodingCardHeight({ rows: [t3Row, twoAccountsAgy, compactRow("codex"), compactRow("devin", { row: "hidden" })], history: null, resetCards: null, now: NOW }),
     VIBE_CODING_BASE_HEIGHT + COMPACT_MULTI_ACCOUNT_BASE_PX + 2 * COMPACT_MULTI_ACCOUNT_ITEM_PX + COMPACT_AGENT_ROW_PX,
   );
 });

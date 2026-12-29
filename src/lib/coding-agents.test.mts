@@ -30,6 +30,7 @@ function usageAgent(id: string, extra: Partial<CodingUsageAgentView> = {}): Codi
 test("登记表：展示名、图标、行的种类；没登记的 id 用 id 当名字、占紧凑行", () => {
   assert.deepEqual(codingAgentBrand("t3code"), { label: "T3 Code", icon: "t3code", row: "featured" });
   assert.deepEqual(codingAgentBrand("claude"), { label: "Claude Code", icon: "anthropic", row: "hidden" });
+  assert.deepEqual(codingAgentBrand("devin"), { label: "Devin CLI", icon: "devin", row: "hidden" });
   assert.deepEqual(codingAgentBrand("codex"), { label: "Codex", icon: "openai", row: "compact" });
   assert.deepEqual(codingAgentBrand("grok"), { label: "Grok Build", icon: "grok", row: "hidden" });
   assert.equal(codingAgentBrand("opencode").row, "hidden");
@@ -41,15 +42,16 @@ test("行：三份按 id 并起来，只在一份里出现的也有一行，缺�
   const rows = codingAgentRows(
     { agents: [usageAgent("zeta"), usageAgent("codex"), usageAgent("t3code")] },
     { agents: [{ id: "cursor", activity: [{ source: "agents", lastActivityAt: 2_000, model: "composer-2" }] }] },
-    { agents: { grok: limitRow, claude: { ...limitRow, updatedAt: 6_000 } } },
+    { agents: { grok: limitRow, claude: { ...limitRow, updatedAt: 6_000 }, devin: limitRow } },
   );
-  assert.deepEqual(rows.map((row) => row.id), ["t3code", "cursor", "codex", "claude", "grok", "zeta"]);
-  const [t3code, cursor, , claude, grok] = rows;
+  assert.deepEqual(rows.map((row) => row.id), ["t3code", "cursor", "codex", "claude", "devin", "grok", "zeta"]);
+  const [t3code, cursor, , claude, devin, grok] = rows;
   assert.equal(t3code?.row, "featured");
   assert.equal(claude?.limitsAt, 6_000);
   assert.equal(claude?.row, "hidden");
   assert.equal(claude?.usage, null);
   assert.deepEqual(claude?.activity, []);
+  assert.equal(devin?.row, "hidden");
   assert.equal(cursor?.usage, null);
   assert.equal(cursor?.limitsAt, null);
   assert.equal(cursor?.row, "compact");

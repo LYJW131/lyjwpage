@@ -20,10 +20,10 @@ export type CodingAgentBrand = {
 export const CODING_AGENTS = {
   t3code: { label: "T3 Code", icon: "t3code", row: "featured" },
   antigravity: { label: "Antigravity", icon: "antigravity", row: "compact" },
-  devin: { label: "Devin CLI", icon: "devin", row: "compact" },
   cursor: { label: "X Subscription", icon: "x", row: "compact" },
   codex: { label: "Codex", icon: "openai", row: "compact" },
   claude: { label: "Claude Code", icon: "anthropic", row: "hidden" },
+  devin: { label: "Devin CLI", icon: "devin", row: "hidden" },
   grok: { label: "Grok Build", icon: "grok", row: "hidden" },
   opencode: { label: "OpenCode", icon: "opencode", row: "hidden" },
   pi: { label: "Pi", icon: "pi", row: "hidden" },
