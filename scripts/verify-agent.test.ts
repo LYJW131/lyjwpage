@@ -5,15 +5,34 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { childEnv, filterGrepOutput, forbiddenRead, inside, prepareInside, readAllowed, realInside, sandboxed, writeInside } from "./verify-agent/guard.ts";
-import { createOidcAuthFetch, fetchGitHubOidcToken, installOidcAnthropicProvider, OAUTH_API_BETA_HEADER, parseOidcRequest, resolveVerifyAuth, type AnthropicOidcSdk } from "./verify-agent/oidc.ts";
+import { parseOidcRequest, resolveVerifyAuth } from "./verify-agent/auth.ts";
+import {
+  buildPiVertexModelsConfig,
+  createVertexWifFetch,
+  defaultLocalAccessToken,
+  fetchGitHubOidcToken,
+  installVertexWifProvider,
+  mintVertexAccessToken,
+  parseRetryAfterMs,
+  rewriteVertexUrl,
+  writePiVertexModelsConfig,
+} from "./verify-agent/vertex-wif.ts";
 import { compareBaseTool, docsSyncTool, prDiffTool, removedIdentifiers } from "./verify-agent/tools.ts";
 
-test("childEnv：凭据、ANTHROPIC_* 与 GitHub 的输出文件都不给子进程，TMPDIR 换成 runner 的临时目录", () => {
+test("childEnv：凭据、ANTHROPIC_* / GCP_* / GOOGLE_* / VERTEX_* 与 GitHub 的输出文件都不给子进程，TMPDIR 换成 runner 的临时目录", () => {
   const env = childEnv(
     {
       ANTHROPIC_API_KEY: "a",
       ANTHROPIC_FEDERATION_RULE_ID: "fdrl_1",
       ANTHROPIC_ORGANIZATION_ID: "org_1",
+      GCP_PROJECT_ID: "proj-1",
+      GCP_WIF_PROVIDER: "projects/1/locations/global/workloadIdentityPools/p/providers/g",
+      GCP_SERVICE_ACCOUNT: "sa@proj-1.iam.gserviceaccount.com",
+      GOOGLE_CLOUD_PROJECT: "proj-1",
+      GOOGLE_APPLICATION_CREDENTIALS: "/tmp/adc.json",
+      GCLOUD_PROJECT: "proj-1",
+      CLOUDSDK_AUTH_CREDENTIAL_FILE_OVERRIDE: "/tmp/adc.json",
+      VERTEX_ACCESS_TOKEN: "ya29.secret",
       GITHUB_TOKEN: "b",
       GH_TOKEN: "c",
       ACTIONS_RUNTIME_URL: "d",
@@ -40,8 +59,8 @@ test("inside：只认目录本身与它下面的路径，../ 与同前缀的兄�
   assert.equal(inside("/r/out", "/etc/passwd"), false);
 });
 
-test("forbiddenRead：拦 /proc、/sys、gh 凭据与本地密钥文件，不误拦普通源码", () => {
-  for (const target of ["/proc/self/environ", "/proc", "/sys/kernel", "/home/u/.config/gh/hosts.yml", "/home/u/.git-credentials", "/r/.env", "/r/.env.local", "/r/workers/core/.dev.vars"])
+test("forbiddenRead：拦 /proc、/sys、gh 与 gcloud 凭据及本地密钥文件，不误拦普通源码", () => {
+  for (const target of ["/proc/self/environ", "/proc", "/sys/kernel", "/home/u/.config/gh/hosts.yml", "/home/u/.config/gcloud/application_default_credentials.json", "/home/u/.git-credentials", "/r/.env", "/r/.env.local", "/r/workers/core/.dev.vars"])
     assert.equal(forbiddenRead(target), true, target);
   for (const target of ["/r/src/env.ts", "/r/.envrc-notes/readme.md", "/r/scripts/verify-agent.ts", "/r/processes/a.ts"]) assert.equal(forbiddenRead(target), false, target);
 });
@@ -177,7 +196,7 @@ test("docs_sync：git grep 没命中（退出 1）记 0 处，别的失败记搜
   assert.doesNotMatch(broken, /0 处/);
 });
 
-test("parseOidcRequest 与 fetchGitHubOidcToken：校验 JSON 结构，按已有查询串正确拼 audience 且不重编码原参数", async () => {
+test("parseOidcRequest、fetchGitHubOidcToken 与 mintVertexAccessToken：三段换票带超时、不重编码原查询参数", async () => {
   assert.deepEqual(parseOidcRequest('{"url":"https://oidc.example/tok?sig=a+b/c=","token":"t1"}'), {
     url: "https://oidc.example/tok?sig=a+b/c=",
     token: "t1",
@@ -185,128 +204,193 @@ test("parseOidcRequest 与 fetchGitHubOidcToken：校验 JSON 结构，按已有
   assert.throws(() => parseOidcRequest("not-json"), /合法 JSON/);
   assert.throws(() => parseOidcRequest('{"url":"","token":"t1"}'), /缺少非空/);
 
-  const urls: string[] = [];
-  const auths: string[] = [];
+  const calls: { url: string; auth: string | null; body: string | null }[] = [];
   const fakeFetch = (async (input: string | URL | Request, init?: RequestInit) => {
-    urls.push(String(input));
-    auths.push(new Headers(init?.headers).get("authorization") ?? "");
-    return new Response(JSON.stringify({ value: "gh-jwt" }), { status: 200 });
+    const url = String(input);
+    const headers = new Headers(init?.headers);
+    calls.push({ url, auth: headers.get("authorization"), body: typeof init?.body === "string" ? init.body : null });
+    assert.ok(init?.signal instanceof AbortSignal);
+    if (url.startsWith("https://oidc.example/")) return new Response(JSON.stringify({ value: "gh-jwt" }), { status: 200 });
+    if (url === "https://sts.googleapis.com/v1/token") return new Response(JSON.stringify({ access_token: "sts-fed-tok" }), { status: 200 });
+    if (url.includes("iamcredentials.googleapis.com")) return new Response(JSON.stringify({ accessToken: "ya29.access" }), { status: 200 });
+    return new Response("unexpected", { status: 500 });
   }) as typeof fetch;
 
-  assert.equal(await fetchGitHubOidcToken({ url: "https://oidc.example/tok?sig=a+b/c=", token: "req-1" }, "https://api.anthropic.com", fakeFetch), "gh-jwt");
-  assert.equal(await fetchGitHubOidcToken({ url: "https://oidc.example/tok", token: "req-2" }, "https://api.anthropic.com", fakeFetch), "gh-jwt");
-  assert.deepEqual(urls, [
-    "https://oidc.example/tok?sig=a+b/c=&audience=https%3A%2F%2Fapi.anthropic.com",
-    "https://oidc.example/tok?audience=https%3A%2F%2Fapi.anthropic.com",
-  ]);
-  assert.deepEqual(auths, ["Bearer req-1", "Bearer req-2"]);
+  const wifProvider = "projects/788352740441/locations/global/workloadIdentityPools/github-actions/providers/github-oidc";
+  const sa = "t3-intake-bot@axial-mercury-516316-b5.iam.gserviceaccount.com";
+  assert.equal(await fetchGitHubOidcToken({ url: "https://oidc.example/tok?sig=a+b/c=", token: "req-1" }, `https://iam.googleapis.com/${wifProvider}`, fakeFetch), "gh-jwt");
+  calls.length = 0;
+
+  const accessToken = await mintVertexAccessToken({ url: "https://oidc.example/tok?sig=a+b/c=", token: "req-1" }, wifProvider, sa, fakeFetch);
+  assert.equal(accessToken, "ya29.access");
+  assert.equal(calls.length, 3);
+  assert.equal(calls[0].url, `https://oidc.example/tok?sig=a+b/c=&audience=${encodeURIComponent(`https://iam.googleapis.com/${wifProvider}`)}`);
+  assert.equal(calls[0].auth, "Bearer req-1");
+  assert.equal(calls[1].url, "https://sts.googleapis.com/v1/token");
+  assert.deepEqual(JSON.parse(calls[1].body ?? "{}"), {
+    audience: `//iam.googleapis.com/${wifProvider}`,
+    grantType: "urn:ietf:params:oauth:grant-type:token-exchange",
+    requestedTokenType: "urn:ietf:params:oauth:token-type:access_token",
+    scope: "https://www.googleapis.com/auth/cloud-platform",
+    subjectTokenType: "urn:ietf:params:oauth:token-type:jwt",
+    subjectToken: "gh-jwt",
+  });
+  assert.equal(calls[2].url, `https://iamcredentials.googleapis.com/v1/projects/-/serviceAccounts/${encodeURIComponent(sa)}:generateAccessToken`);
+  assert.equal(calls[2].auth, "Bearer sts-fed-tok");
+  assert.deepEqual(JSON.parse(calls[2].body ?? "{}"), {
+    scope: ["https://www.googleapis.com/auth/cloud-platform"],
+    lifetime: "3600s",
+  });
 });
 
-test("createOidcAuthFetch：注入 Bearer、追加 oauth beta 不覆盖原 beta，401 时失效缓存重新换票并重试一次", async () => {
-  let issued = 0;
-  let invalidations = 0;
-  const sdk: AnthropicOidcSdk = {
-    oidcFederationProvider: ({ identityTokenProvider, federationRuleId, organizationId, serviceAccountId, workspaceId, fetch: exchangeFetch }) => async () => {
-      const jwt = await identityTokenProvider();
-      assert.equal(jwt, "gh-jwt");
-      assert.equal(federationRuleId, "fdrl_1");
-      assert.equal(organizationId, "org_1");
-      assert.equal(serviceAccountId, "svac_1");
-      assert.equal(workspaceId, "wrkspc_1");
-      const tokenRes = await exchangeFetch("https://api.anthropic.com/v1/oauth/token", { method: "POST" });
-      assert.equal(tokenRes.status, 200);
-      issued++;
-      return { token: `ant-${issued}`, expiresAt: Math.floor(Date.now() / 1000) + 600 };
-    },
-    TokenCache: class {
-      #provider: () => Promise<{ token: string; expiresAt: number | null }>;
-      #cached: string | null = null;
-      constructor(provider: () => Promise<{ token: string; expiresAt: number | null }>) {
-        this.#provider = provider;
-      }
-      async getToken() {
-        if (!this.#cached) this.#cached = (await this.#provider()).token;
-        return this.#cached;
-      }
-      invalidate() {
-        invalidations++;
-        this.#cached = null;
-      }
-    },
-  };
+test("rewriteVertexUrl 与 parseRetryAfterMs：按目标项目与区域重写地址，保留查询参数并解析 Retry-After", () => {
+  assert.equal(
+    rewriteVertexUrl("https://aiplatform.googleapis.com/v1/publishers/google/models/gemini-helium:streamGenerateContent?alt=sse", "proj-a", "global"),
+    "https://aiplatform.googleapis.com/v1/projects/proj-a/locations/global/publishers/google/models/gemini-helium:streamGenerateContent?alt=sse",
+  );
+  assert.equal(
+    rewriteVertexUrl("https://aiplatform.googleapis.com/v1/publishers/google/models/gemini-4-neon:streamGenerateContent?alt=sse", "proj-b", "us-central1"),
+    "https://us-central1-aiplatform.googleapis.com/v1/projects/proj-b/locations/us-central1/publishers/google/models/gemini-4-neon:streamGenerateContent?alt=sse",
+  );
+  assert.equal(
+    rewriteVertexUrl("https://aiplatform.googleapis.com/v1/projects/proj-a/locations/global/publishers/google/models/gemini-4-neon:streamGenerateContent?alt=sse", "proj-b", "global"),
+    "https://aiplatform.googleapis.com/v1/projects/proj-b/locations/global/publishers/google/models/gemini-4-neon:streamGenerateContent?alt=sse",
+  );
+  assert.equal(parseRetryAfterMs("12", 45_000, 1_000), 12_000);
+  assert.equal(parseRetryAfterMs("0", 45_000, 1_000), 500);
+  assert.equal(parseRetryAfterMs("999", 45_000, 1_000), 45_000);
+  assert.equal(parseRetryAfterMs(null, 45_000, 1_000), null);
+});
 
-  const calls: { url: string; auth: string | null; apiKey: string | null; beta: string | null }[] = [];
-  let messageAttempts = 0;
+test("createVertexWifFetch：注入 Bearer 并删占位 key，401 刷新重发，429 按双号独立冷却自动降级并记忆切回时机", async () => {
+  let now = 1_000_000;
+  const sleeps: number[] = [];
+  const logs: string[] = [];
+  const minted: string[] = [];
+  const requests: { url: string; auth: string | null; apiKey: string | null }[] = [];
+
+  const responses: Response[] = [
+    new Response("unauthorized", { status: 401 }),
+    new Response("rate limited primary", { status: 429, headers: { "retry-after": "30" } }),
+    new Response("rate limited fallback", { status: 429, headers: { "retry-after": "2" } }),
+    new Response("ok from fallback", { status: 200 }),
+  ];
+
   const fakeFetch = (async (input: string | URL | Request, init?: RequestInit) => {
     const url = String(input);
     if (url.startsWith("https://oidc.example/")) return new Response(JSON.stringify({ value: "gh-jwt" }), { status: 200 });
-    if (url === "https://api.anthropic.com/v1/oauth/token") {
-      assert.ok(init?.signal instanceof AbortSignal);
-      return new Response(JSON.stringify({ access_token: "ok" }), { status: 200 });
+    if (url === "https://sts.googleapis.com/v1/token") return new Response(JSON.stringify({ access_token: "sts-tok" }), { status: 200 });
+    if (url.includes("iamcredentials.googleapis.com")) {
+      const sa = decodeURIComponent(url.split("/serviceAccounts/")[1].split(":")[0]);
+      minted.push(sa);
+      return new Response(JSON.stringify({ accessToken: `tok-${sa}-${minted.length}` }), { status: 200 });
     }
-    const h = new Headers(init?.headers);
-    calls.push({ url, auth: h.get("authorization"), apiKey: h.get("x-api-key"), beta: h.get("anthropic-beta") });
-    messageAttempts++;
-    if (messageAttempts === 2) return new Response("expired", { status: 401 });
+    const headers = new Headers(init?.headers);
+    requests.push({ url, auth: headers.get("authorization"), apiKey: headers.get("x-goog-api-key") });
+    return responses.shift() ?? new Response("ok", { status: 200 });
+  }) as typeof fetch;
+
+  const client = createVertexWifFetch(
+    {
+      primary: {
+        projectId: "proj-primary",
+        location: "global",
+        wifProvider: "projects/1/locations/global/workloadIdentityPools/github-actions/providers/github-oidc",
+        serviceAccount: "bot@proj-primary.iam.gserviceaccount.com",
+      },
+      fallback: {
+        projectId: "proj-fallback",
+        location: "global",
+        wifProvider: "projects/2/locations/global/workloadIdentityPools/github-actions/providers/github-oidc",
+        serviceAccount: "bot@proj-fallback.iam.gserviceaccount.com",
+      },
+      oidc: { url: "https://oidc.example/tok?sig=1", token: "req-1" },
+    },
+    {
+      baseFetch: fakeFetch,
+      nowImpl: () => now,
+      sleepImpl: async (ms) => {
+        sleeps.push(ms);
+        now += ms;
+      },
+      logger: (line) => logs.push(line),
+    },
+  );
+
+  const res = await client.fetch("https://aiplatform.googleapis.com/v1/publishers/google/models/gemini-helium:streamGenerateContent?alt=sse", {
+    method: "POST",
+    headers: { "x-goog-api-key": "vertex-wif" },
+  });
+  assert.equal(res.status, 200);
+  assert.equal(await res.text(), "ok from fallback");
+  // 主号 401 刷新一次 → 主号 429（冷却 30s）立刻切备用号（500ms）→ 备用号 429（冷却 2s < 主号剩余 29.5s）留在备用号等 2s 后成功
+  assert.deepEqual(sleeps, [500, 2_000]);
+  assert.deepEqual(
+    requests.map((req) => ({
+      project: req.url.match(/\/projects\/([^/]+)\//)?.[1],
+      auth: req.auth,
+      apiKey: req.apiKey,
+    })),
+    [
+      { project: "proj-primary", auth: "Bearer tok-bot@proj-primary.iam.gserviceaccount.com-1", apiKey: null },
+      { project: "proj-primary", auth: "Bearer tok-bot@proj-primary.iam.gserviceaccount.com-2", apiKey: null },
+      { project: "proj-fallback", auth: "Bearer tok-bot@proj-fallback.iam.gserviceaccount.com-3", apiKey: null },
+      { project: "proj-fallback", auth: "Bearer tok-bot@proj-fallback.iam.gserviceaccount.com-3", apiKey: null },
+    ],
+  );
+  assert.deepEqual(client.state(), { activeProject: "proj-fallback", usedFallback: true, failovers: 1 });
+  assert.ok(logs.some((line) => line.includes("proj-fallback")));
+});
+
+test("createVertexWifFetch：主号换票失败时自动降级到备用号，且超过 50 分钟主动续期", async () => {
+  let now = 10_000;
+  let fallbackMints = 0;
+  const fakeFetch = (async (input: string | URL | Request) => {
+    const url = String(input);
+    if (url.includes("projects%2F1")) return new Response("forbidden", { status: 403 });
+    if (url.startsWith("https://oidc.example/")) return new Response(JSON.stringify({ value: "gh-jwt" }), { status: 200 });
+    if (url === "https://sts.googleapis.com/v1/token") return new Response(JSON.stringify({ access_token: "sts-tok" }), { status: 200 });
+    if (url.includes("iamcredentials.googleapis.com")) {
+      fallbackMints += 1;
+      return new Response(JSON.stringify({ accessToken: `fb-tok-${fallbackMints}` }), { status: 200 });
+    }
     return new Response("ok", { status: 200 });
   }) as typeof fetch;
 
-  const authFetch = createOidcAuthFetch(
+  const client = createVertexWifFetch(
     {
-      request: { url: "https://oidc.example/tok?sig=1", token: "req-tok" },
-      federationRuleId: "fdrl_1",
-      organizationId: "org_1",
-      serviceAccountId: "svac_1",
-      workspaceId: "wrkspc_1",
+      primary: { projectId: "proj-1", location: "global", wifProvider: "projects/1/p", serviceAccount: "sa@proj-1" },
+      fallback: { projectId: "proj-2", location: "global", wifProvider: "projects/2/p", serviceAccount: "sa@proj-2" },
+      oidc: { url: "https://oidc.example/tok", token: "req-1" },
     },
-    sdk,
-    fakeFetch,
+    { baseFetch: fakeFetch, nowImpl: () => now, sleepImpl: async () => {}, logger: () => {} },
   );
 
-  const r1 = await authFetch("https://api.anthropic.com/v1/messages", {
-    method: "POST",
-    headers: { "x-api-key": "stale", "anthropic-beta": "interleaved-thinking-2025-05-14" },
-  });
-  assert.equal(r1.status, 200);
-  const r2 = await authFetch("https://api.anthropic.com/v1/messages", {
-    method: "POST",
-    headers: { "anthropic-beta": `interleaved-thinking-2025-05-14,${OAUTH_API_BETA_HEADER}` },
-  });
-  assert.equal(r2.status, 200);
-  assert.equal(issued, 2);
-  assert.equal(invalidations, 1);
-  assert.deepEqual(calls, [
-    {
-      url: "https://api.anthropic.com/v1/messages",
-      auth: "Bearer ant-1",
-      apiKey: null,
-      beta: `interleaved-thinking-2025-05-14,${OAUTH_API_BETA_HEADER}`,
-    },
-    {
-      url: "https://api.anthropic.com/v1/messages",
-      auth: "Bearer ant-1",
-      apiKey: null,
-      beta: `interleaved-thinking-2025-05-14,${OAUTH_API_BETA_HEADER}`,
-    },
-    {
-      url: "https://api.anthropic.com/v1/messages",
-      auth: "Bearer ant-2",
-      apiKey: null,
-      beta: `interleaved-thinking-2025-05-14,${OAUTH_API_BETA_HEADER}`,
-    },
-  ]);
+  assert.equal((await client.fetch("https://aiplatform.googleapis.com/v1/publishers/google/models/gemini-4-neon:streamGenerateContent?alt=sse")).status, 200);
+  assert.equal(fallbackMints, 1);
+  assert.deepEqual(client.state(), { activeProject: "proj-2", usedFallback: true, failovers: 1 });
+
+  now += 51 * 60_000;
+  assert.equal((await client.fetch("https://aiplatform.googleapis.com/v1/publishers/google/models/gemini-4-neon:streamGenerateContent?alt=sse")).status, 200);
+  assert.equal(fallbackMints, 2);
 });
 
-test("installOidcAnthropicProvider：包装 anthropic 提供方的 auth 与 stream/streamSimple 注入 OIDC fetch", async () => {
+test("installVertexWifProvider 与 writePiVertexModelsConfig：包装 google-vertex 提供方并写出 gemini-helium 模型定义", async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "vertex-models-"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const modelsPath = path.join(dir, "models.json");
+  writePiVertexModelsConfig(modelsPath);
+  assert.deepEqual(JSON.parse(fs.readFileSync(modelsPath, "utf8")), buildPiVertexModelsConfig());
+
   let registered: Record<string, unknown> | null = null;
   let streamFetch: unknown = null;
   let streamSimpleFetch: unknown = null;
   const runtime = {
     getProvider: (id: string) =>
-      id === "anthropic"
+      id === "google-vertex"
         ? {
-            id: "anthropic",
-            auth: { apiKey: { name: "orig" }, oauth: { name: "oauth" } },
+            id: "google-vertex",
+            auth: { apiKey: { name: "orig" } },
             stream: (_m: unknown, _c: unknown, opts?: Record<string, unknown>) => {
               streamFetch = opts?.fetch;
               return "stream-res";
@@ -321,32 +405,28 @@ test("installOidcAnthropicProvider：包装 anthropic 提供方的 auth 与 stre
       registered = provider;
     },
   };
-  const sdk: AnthropicOidcSdk = {
-    oidcFederationProvider: () => async () => ({ token: "t", expiresAt: null }),
-    TokenCache: class {
-      async getToken() {
-        return "t";
-      }
-      invalidate() {}
-    },
-  };
-  installOidcAnthropicProvider(runtime, { request: { url: "https://oidc.example/t", token: "k" }, federationRuleId: "f", organizationId: "o" }, sdk);
+  const { state } = installVertexWifProvider(runtime, {
+    primary: { projectId: "proj-1", location: "global", wifProvider: "projects/1/p", serviceAccount: "sa@proj-1" },
+    oidc: { url: "https://oidc.example/t", token: "k" },
+  });
   assert.ok(registered);
   const prov = registered as {
-    auth: { apiKey: { resolve: () => Promise<{ auth: { headers: Record<string, string> }; source: string }> } };
+    auth: { apiKey: { resolve: () => Promise<{ auth: { apiKey: string }; source: string }> } };
     stream: (m: unknown, c: unknown, o?: Record<string, unknown>) => unknown;
     streamSimple: (m: unknown, c: unknown, o?: Record<string, unknown>) => unknown;
   };
   const resolved = await prov.auth.apiKey.resolve();
-  assert.equal(resolved.source, "oidc federation");
-  assert.equal(resolved.auth.headers.Authorization, "Bearer oidc");
+  assert.equal(resolved.source, "google vertex wif");
+  assert.equal(resolved.auth.apiKey, "vertex-wif");
   assert.equal(prov.stream({}, {}, {}), "stream-res");
   assert.equal(prov.streamSimple({}, {}, {}), "simple-res");
   assert.equal(typeof streamFetch, "function");
   assert.equal(streamFetch, streamSimpleFetch);
+  assert.deepEqual(state(), { activeProject: "proj-1", usedFallback: false, failovers: 0 });
+  assert.throws(() => defaultLocalAccessToken("proj-1", { CI: "true" }), /CI 里缺少 Vertex AI WIF/);
 });
 
-test("resolveVerifyAuth：CI 强制文件传凭据、读完即删并清理环境变量，本地仍支持静态 API key", (t) => {
+test("resolveVerifyAuth：CI 强制文件传 OIDC 凭据、读完即删并清理环境变量，校验双号完整度，本地仍支持静态 key 或 gcloud", (t) => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "verify-auth-"));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   const oidcFile = path.join(dir, "oidc-request");
@@ -356,25 +436,36 @@ test("resolveVerifyAuth：CI 强制文件传凭据、读完即删并清理环境
 
   const ciEnv: Record<string, string | undefined> = {
     CI: "true",
-    ANTHROPIC_FEDERATION_RULE_ID: "fdrl_1",
-    ANTHROPIC_ORGANIZATION_ID: "org_1",
-    ANTHROPIC_SERVICE_ACCOUNT_ID: "svac_1",
-    ANTHROPIC_WORKSPACE_ID: "wrkspc_1",
+    GCP_PROJECT_ID: "axial-mercury-516316-b5",
+    GCP_WIF_PROVIDER: "projects/788352740441/locations/global/workloadIdentityPools/github-actions/providers/github-oidc",
+    GCP_SERVICE_ACCOUNT: "t3-intake-bot@axial-mercury-516316-b5.iam.gserviceaccount.com",
+    GCP_FALLBACK_PROJECT_ID: "gen-lang-client-0814493254",
+    GCP_FALLBACK_WIF_PROVIDER: "projects/601616464637/locations/global/workloadIdentityPools/github-actions/providers/github-oidc",
+    GCP_FALLBACK_SERVICE_ACCOUNT: "t3-intake-bot@gen-lang-client-0814493254.iam.gserviceaccount.com",
     ACTIONS_ID_TOKEN_REQUEST_URL: "leaked",
     ACTIONS_ID_TOKEN_REQUEST_TOKEN: "leaked",
   };
-  const resolved = resolveVerifyAuth({ provider: "anthropic", oidcRequestFile: oidcFile, githubTokenFile: ghFile }, ciEnv);
+  const resolved = resolveVerifyAuth({ provider: "google-vertex", oidcRequestFile: oidcFile, githubTokenFile: ghFile }, ciEnv);
   assert.equal(fs.existsSync(oidcFile), false);
   assert.equal(fs.existsSync(ghFile), false);
   assert.equal(ciEnv.ACTIONS_ID_TOKEN_REQUEST_TOKEN, undefined);
-  assert.equal(ciEnv.ANTHROPIC_FEDERATION_RULE_ID, undefined);
+  assert.equal(ciEnv.GCP_WIF_PROVIDER, undefined);
+  assert.equal(ciEnv.GCP_FALLBACK_WIF_PROVIDER, undefined);
   assert.deepEqual(resolved, {
-    oidc: {
-      request: { url: "https://oidc.example/t?sig=1", token: "req-1" },
-      federationRuleId: "fdrl_1",
-      organizationId: "org_1",
-      serviceAccountId: "svac_1",
-      workspaceId: "wrkspc_1",
+    vertexWif: {
+      primary: {
+        projectId: "axial-mercury-516316-b5",
+        location: "global",
+        wifProvider: "projects/788352740441/locations/global/workloadIdentityPools/github-actions/providers/github-oidc",
+        serviceAccount: "t3-intake-bot@axial-mercury-516316-b5.iam.gserviceaccount.com",
+      },
+      fallback: {
+        projectId: "gen-lang-client-0814493254",
+        location: "global",
+        wifProvider: "projects/601616464637/locations/global/workloadIdentityPools/github-actions/providers/github-oidc",
+        serviceAccount: "t3-intake-bot@gen-lang-client-0814493254.iam.gserviceaccount.com",
+      },
+      oidc: { url: "https://oidc.example/t?sig=1", token: "req-1" },
     },
     apiKey: undefined,
     githubToken: "gh-tok",
@@ -383,18 +474,40 @@ test("resolveVerifyAuth：CI 强制文件传凭据、读完即删并清理环境
   assert.throws(
     () =>
       resolveVerifyAuth(
-        { provider: "anthropic", federationRuleId: "fdrl_1", organizationId: "org_1" },
+        { provider: "google-vertex", gcpProjectId: "p1", gcpWifProvider: "wif1", gcpServiceAccount: "sa1" },
         { CI: "true", ACTIONS_ID_TOKEN_REQUEST_URL: "https://oidc.example/t", ACTIONS_ID_TOKEN_REQUEST_TOKEN: "req-1" },
       ),
     /--oidc-request-file/,
   );
 
-  const localEnv: Record<string, string | undefined> = { ANTHROPIC_API_KEY: "sk-local" };
-  assert.deepEqual(resolveVerifyAuth({ provider: "anthropic" }, localEnv), { oidc: null, apiKey: "sk-local", githubToken: undefined });
-  assert.equal(localEnv.ANTHROPIC_API_KEY, undefined);
+  const oidcFile2 = path.join(dir, "oidc-request-2");
+  fs.writeFileSync(oidcFile2, JSON.stringify({ url: "https://oidc.example/t", token: "req-2" }));
+  assert.throws(
+    () =>
+      resolveVerifyAuth(
+        { provider: "google-vertex", oidcRequestFile: oidcFile2, gcpProjectId: "p1", gcpWifProvider: "wif1", gcpServiceAccount: "sa1", gcpFallbackProjectId: "p2" },
+        { CI: "true" },
+      ),
+    /--gcp-fallback-wif-provider/,
+  );
+
+  const localVertexEnv: Record<string, string | undefined> = { GCP_PROJECT_ID: "local-proj" };
+  assert.deepEqual(resolveVerifyAuth({ provider: "google-vertex" }, localVertexEnv), {
+    vertexWif: {
+      primary: { projectId: "local-proj", location: "global", wifProvider: undefined, serviceAccount: undefined },
+      fallback: undefined,
+      oidc: undefined,
+    },
+    apiKey: undefined,
+    githubToken: undefined,
+  });
+
+  const localKeyEnv: Record<string, string | undefined> = { ANTHROPIC_API_KEY: "sk-local" };
+  assert.deepEqual(resolveVerifyAuth({ provider: "anthropic" }, localKeyEnv), { vertexWif: null, apiKey: "sk-local", githubToken: undefined });
+  assert.equal(localKeyEnv.ANTHROPIC_API_KEY, undefined);
 });
 
-test("工作流里拿凭据的 verify-agent action 只从先清空、再检出默认分支的 .verify-agent-main 载入，且 OIDC 边界与隔离完整", () => {
+test("工作流里拿凭据的 verify-agent action 只从先清空、再检出默认分支的 .verify-agent-main 载入，且 Google WIF 双号与隔离边界完整", () => {
   const dir = path.join(import.meta.dirname, "..", ".github", "workflows");
   const files = fs.readdirSync(dir).filter((name) => name.endsWith(".yml"));
   const uses = files.flatMap((name) => [...fs.readFileSync(path.join(dir, name), "utf8").matchAll(/uses: (\S*verify-agent\S*)/g)].map((match) => match[1]));
@@ -408,10 +521,14 @@ test("工作流里拿凭据的 verify-agent action 只从先清空、再检出�
   const piSteps = [...workflow.matchAll(/uses: \.\/\.verify-agent-main\/\.github\/actions\/verify-agent\n\s+id: pi\n\s+if: steps\.trusted\.outcome == 'success'\n/g)];
   assert.equal(trustedCheckouts.length, 2);
   assert.equal(piSteps.length, 2);
-  assert.doesNotMatch(workflow, /claude-code-action|CLAUDE_CODE_OAUTH_TOKEN|secrets\.ANTHROPIC_API_KEY|anthropic-api-key/);
+  assert.doesNotMatch(workflow, /claude-code-action|CLAUDE_CODE_OAUTH_TOKEN|secrets\.ANTHROPIC_API_KEY|anthropic-api-key|ANTHROPIC_FEDERATION_RULE_ID|ANTHROPIC_ORGANIZATION_ID/);
   assert.equal([...workflow.matchAll(/^\s+id-token: write$/gm)].length, 2);
-  assert.equal([...workflow.matchAll(/anthropic-federation-rule-id: \$\{\{ vars\.ANTHROPIC_FEDERATION_RULE_ID \}\}/g)].length, 2);
-  assert.equal([...workflow.matchAll(/anthropic-organization-id: \$\{\{ vars\.ANTHROPIC_ORGANIZATION_ID \}\}/g)].length, 2);
+  assert.equal([...workflow.matchAll(/gcp-project-id: \$\{\{ vars\.GCP_PROJECT_ID \}\}/g)].length, 2);
+  assert.equal([...workflow.matchAll(/gcp-wif-provider: \$\{\{ vars\.GCP_WIF_PROVIDER \}\}/g)].length, 2);
+  assert.equal([...workflow.matchAll(/gcp-service-account: \$\{\{ vars\.GCP_SERVICE_ACCOUNT \}\}/g)].length, 2);
+  assert.equal([...workflow.matchAll(/gcp-fallback-project-id: \$\{\{ vars\.GCP_FALLBACK_PROJECT_ID \}\}/g)].length, 2);
+  assert.equal([...workflow.matchAll(/gcp-fallback-wif-provider: \$\{\{ vars\.GCP_FALLBACK_WIF_PROVIDER \}\}/g)].length, 2);
+  assert.equal([...workflow.matchAll(/gcp-fallback-service-account: \$\{\{ vars\.GCP_FALLBACK_SERVICE_ACCOUNT \}\}/g)].length, 2);
   // verify 与 judge 里非 verify-agent 的所有命令步骤都应清空 ACTIONS_ID_TOKEN_REQUEST_*
   assert.equal([...workflow.matchAll(/ACTIONS_ID_TOKEN_REQUEST_URL: ""/g)].length, 14);
   assert.equal([...workflow.matchAll(/ACTIONS_ID_TOKEN_REQUEST_TOKEN: ""/g)].length, 14);
@@ -419,8 +536,9 @@ test("工作流里拿凭据的 verify-agent action 只从先清空、再检出�
   assert.equal(fs.existsSync(path.join(dir, "claude.yml")), false);
 
   const action = fs.readFileSync(path.join(import.meta.dirname, "..", ".github", "actions", "verify-agent", "action.yml"), "utf8");
-  assert.doesNotMatch(action, /anthropic-api-key/);
+  assert.doesNotMatch(action, /anthropic-api-key|anthropic-federation-rule-id|google-github-actions\/auth/);
+  assert.match(action, /npm install --ignore-scripts/);
   assert.match(action, /umask 077[\s\S]*?set -o noclobber[\s\S]*?oidc-request/);
-  assert.match(action, /id: run[\s\S]*?env -u ACTIONS_ID_TOKEN_REQUEST_URL -u ACTIONS_ID_TOKEN_REQUEST_TOKEN[\s\S]*?--oidc-request-file "\$RUNNER_TEMP\/verify-runner\/oidc-request"/);
+  assert.match(action, /id: run[\s\S]*?env -u ACTIONS_ID_TOKEN_REQUEST_URL -u ACTIONS_ID_TOKEN_REQUEST_TOKEN[\s\S]*?--oidc-request-file "\$RUNNER_TEMP\/verify-runner\/oidc-request"[\s\S]*?--gcp-project-id "\$GCP_PROJECT_ID"[\s\S]*?--gcp-fallback-project-id "\$GCP_FALLBACK_PROJECT_ID"/);
   assert.match(action, /if: always\(\)[\s\S]*?rm -f "\$RUNNER_TEMP\/verify-runner\/oidc-request"/);
 });
