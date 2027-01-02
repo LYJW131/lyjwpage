@@ -389,3 +389,19 @@ test("readBoundedPackBytes 强制有界读取并可处理超过 1 MiB 的大包"
   const emptyZip = buildTestZip([]);
   assert.ok(emptyZip.byteLength >= 22);
 });
+
+test("PUT 解码百分号编码的 X-BeatSaber-Folder 头并保留日文目录名", async () => {
+  const bucket = new MemoryR2Bucket();
+  const w = world({ packsBucket: bucket as unknown as R2Bucket });
+  const sample = buildSampleBeatSaberPack({ songName: "夜に駆ける", artist: "YOASOBI", mapper: "chikinbiskit" });
+  const rawFolder = "2698d (夜に駆ける - chikinbiskit)";
+  const putRes = await w.send(`/api/ingest/quest/packs/${sample.hash}`, {
+    method: "PUT",
+    client: QUEST_ONLY,
+    headers: { "X-BeatSaber-Folder": encodeURIComponent(rawFolder) },
+    body: sample.zip as BodyInit,
+  });
+  assert.equal(putRes.status, 201);
+  const body = (await json(putRes)) as { ok: boolean; data: { item: { folderName: string } } };
+  assert.equal(body.data.item.folderName, rawFolder);
+});

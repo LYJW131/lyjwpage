@@ -302,6 +302,10 @@ async function extractZipEntry(
   return out;
 }
 
+function packEntryLookupKey(rel: string): string {
+  return rel.normalize("NFC").toLowerCase();
+}
+
 function locatePackRoot(entries: ZipCentralEntry[]): {
   infoEntry: ZipCentralEntry;
   filesByLowerRel: Map<string, ZipCentralEntry>;
@@ -333,7 +337,7 @@ function locatePackRoot(entries: ZipCentralEntry[]): {
     if (!entry.path.startsWith(basePrefix)) continue;
     const rel = entry.path.slice(basePrefix.length);
     if (!rel) continue;
-    const key = rel.toLowerCase();
+    const key = packEntryLookupKey(rel);
     if (filesByLowerRel.has(key)) {
       throw new Error(`Duplicate ZIP entry: ${rel}`);
     }
@@ -460,12 +464,12 @@ export async function inspectBeatSaberPackZip(zipBytes: Uint8Array): Promise<Ins
   const info = parseInfoDat(infoBytes);
 
   // 音频仅校验存在于 Central Directory 且非空，绝不解压大音频文件。
-  const audioEntry = filesByLowerRel.get(info.audioFilename.toLowerCase());
+  const audioEntry = filesByLowerRel.get(packEntryLookupKey(info.audioFilename));
   if (!audioEntry || audioEntry.uncompressedSize === 0 || audioEntry.compressedSize === 0) {
     throw new Error(`Missing or empty audio file in ZIP: ${info.audioFilename}`);
   }
 
-  const coverEntry = info.coverFilename ? filesByLowerRel.get(info.coverFilename.toLowerCase()) : undefined;
+  const coverEntry = info.coverFilename ? filesByLowerRel.get(packEntryLookupKey(info.coverFilename)) : undefined;
   const hasCover = Boolean(coverEntry && coverEntry.uncompressedSize > 0);
 
   const extractedCache = new Map<string, Uint8Array>();
@@ -473,7 +477,7 @@ export async function inspectBeatSaberPackZip(zipBytes: Uint8Array): Promise<Ins
   const parts: Uint8Array[] = [infoBytes];
 
   for (const filename of info.hashedDatFiles) {
-    const key = filename.toLowerCase();
+    const key = packEntryLookupKey(filename);
     let datBytes = extractedCache.get(key);
     if (!datBytes) {
       const datEntry = filesByLowerRel.get(key);

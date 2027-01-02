@@ -34,6 +34,7 @@ export function isValidPackUrl(packUrl) {
 
 function normalizeZipPath(name) {
   return String(name || '')
+    .normalize('NFC')
     .replace(/\\/g, '/')
     .replace(/^\.?\//, '');
 }

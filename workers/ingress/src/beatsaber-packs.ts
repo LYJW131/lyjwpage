@@ -81,6 +81,16 @@ function formatDefaultFolderName(songName: string, mapper: string): string {
   return mapper ? `${songName} - ${mapper}` : songName;
 }
 
+function decodeFolderHeader(raw: string | null): string {
+  const trimmed = raw?.trim() ?? "";
+  if (!trimmed) return "";
+  try {
+    return decodeURIComponent(trimmed);
+  } catch {
+    return trimmed;
+  }
+}
+
 function parseSourceHeader(request: Request): BeatSaberPackSource | null {
   const raw = request.headers.get("X-BeatSaber-Source")?.trim().toLowerCase();
   if (!raw) return "quest";
@@ -233,7 +243,7 @@ async function handlePutPack(
     customMetadata: { hash, songName: inspected.songName },
   });
 
-  const rawFolder = request.headers.get("X-BeatSaber-Folder")?.trim() ?? "";
+  const rawFolder = decodeFolderHeader(request.headers.get("X-BeatSaber-Folder"));
   const folderName = sanitizePackFolderName(
     rawFolder || formatDefaultFolderName(inspected.songName, inspected.mapper),
     hash,

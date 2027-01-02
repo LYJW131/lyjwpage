@@ -262,3 +262,30 @@ test("inspectBeatSaberPackZip 拒绝路径穿越、加密条目、条目超限�
   const emptyAudio = buildSampleBeatSaberPack({ audioBytes: new Uint8Array(0) });
   await assert.rejects(inspectBeatSaberPackZip(emptyAudio.zip), /audio/i);
 });
+
+test("inspectBeatSaberPackZip 兼容 macOS NFD 音频与谱面文件名与 Info.dat NFC 匹配", async () => {
+  const nfcAudio = "ガールズバンドクライ.egg".normalize("NFC");
+  const nfdAudio = nfcAudio.normalize("NFD");
+  assert.notEqual(nfcAudio, nfdAudio);
+  const diffBytes = Buffer.from(JSON.stringify({ version: "3.2.0", colorNotes: [] }), "utf8");
+  const infoBytes = Buffer.from(
+    JSON.stringify({
+      _version: "2.1.0",
+      _songName: "Wrong World",
+      _songAuthorName: "Togenashi Togeari",
+      _levelAuthorName: "Scorefam",
+      _songFilename: nfcAudio,
+      _difficultyBeatmapSets: [{ _difficultyBeatmaps: [{ _beatmapFilename: "ExpertPlusStandard.dat" }] }],
+    }),
+    "utf8",
+  );
+  const zip = buildTestZip([
+    { name: "Info.dat", data: infoBytes, method: 8 },
+    { name: "ExpertPlusStandard.dat", data: diffBytes, method: 8 },
+    { name: nfdAudio, data: new Uint8Array([0x4f, 0x67, 0x67, 0x53]), method: 0 },
+  ]);
+  const expectedHash = createHash("sha1").update(infoBytes).update(diffBytes).digest("hex");
+  const inspected = await inspectBeatSaberPackZip(zip);
+  assert.equal(inspected.hash, expectedHash);
+  assert.equal(inspected.audioFilename, nfcAudio);
+});
