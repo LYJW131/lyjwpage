@@ -70,6 +70,7 @@ export type WebPlayer = {
   previous: () => void;
   seekTo: (ms: number) => Promise<void>;
   playAt: (index: number) => void;
+  preloadTrack: (track: PlayerTrack) => void;
   stop: () => void;
   subscribeTime: (listener: TimeListener) => () => void;
   getTimeSnapshot: () => { positionMs: number; durationMs: number };
@@ -703,6 +704,30 @@ export function useWebPlayerState(): WebPlayer {
     [cancelSyncFollow, ensureEngine, resolveTracksForItem, runExclusive, startTrackAt],
   );
 
+  const preloadTrack = useCallback((track: PlayerTrack) => {
+    if (!PLAYER_KEY_ENDPOINT || !track.enhancedHls?.trim()) return;
+    if (
+      activeRef.current &&
+      activeItemRef.current?.id === itemRef.current?.id &&
+      catalogItemId(activeQueueRef.current[activeIndexRef.current]?.id) === catalogItemId(track.id)
+    ) {
+      return;
+    }
+    const engine = engineRef.current;
+    if (engine) {
+      void engine.preload(track, { warmPrefetchKey: false });
+      return;
+    }
+    if (!enginePromiseRef.current) return;
+    const targetItemId = itemRef.current?.id;
+    void enginePromiseRef.current
+      .then((loaded) => {
+        if (!openRef.current || itemRef.current?.id !== targetItemId) return;
+        void loaded.preload(track, { warmPrefetchKey: false });
+      })
+      .catch(() => {});
+  }, []);
+
   const handleTrackEnded = useCallback(() => {
     void runExclusive(async () => {
       const engine = engineRef.current;
@@ -1101,6 +1126,7 @@ export function useWebPlayerState(): WebPlayer {
       previous,
       seekTo,
       playAt,
+      preloadTrack,
       stop,
       subscribeTime,
       getTimeSnapshot,
@@ -1135,6 +1161,7 @@ export function useWebPlayerState(): WebPlayer {
       previous,
       seekTo,
       playAt,
+      preloadTrack,
       stop,
       subscribeTime,
       getTimeSnapshot,

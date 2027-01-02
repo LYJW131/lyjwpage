@@ -377,3 +377,118 @@ test("目录顺带返回 PREFETCH_KEY 种子时 warmUp 零请求完成开场密�
     }
   });
 });
+
+test("preload 传 warmPrefetchKey: false 仅拉清单与首片、零 /api/player/key 请求，并自动去重与中止旧预取", async () => {
+  await withMockAudioDom(async () => {
+    clearSeededPrefetchKey();
+    const originalMediaSource = (globalThis as { MediaSource?: unknown }).MediaSource;
+    const originalFetch = globalThis.fetch;
+    (globalThis as { MediaSource?: unknown }).MediaSource = class {
+      static isTypeSupported() {
+        return true;
+      }
+    };
+
+    let keyCalls = 0;
+    let slowFetchAttempts = 0;
+    const resolvedIds: string[] = [];
+    const fetchedSegUrls: string[] = [];
+    const abortedSignals: string[] = [];
+
+    globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+      fetchedSegUrls.push(url);
+      if (url.includes("slow-seg0")) {
+        slowFetchAttempts += 1;
+        if (slowFetchAttempts === 1) {
+          return await new Promise<Response>((_resolve, reject) => {
+            init?.signal?.addEventListener("abort", () => {
+              abortedSignals.push(url);
+              reject(new DOMException("Aborted", "AbortError"));
+            });
+          });
+        }
+      }
+      return new Response(new Uint8Array([1, 2, 3, 4]), { status: 200 });
+    }) as typeof fetch;
+
+    const engine = new HiroPlayerEngine({}, "/api/player/key", {
+      fetchImpl: (async () => {
+        keyCalls += 1;
+        return new Response("unexpected key fetch", { status: 500 });
+      }) as typeof fetch,
+      resolver: {
+        resolve: async (req: { id: string; signal?: AbortSignal }) => {
+          resolvedIds.push(req.id);
+          if (req.id === "loading-now") {
+            return await new Promise((_resolve, reject) => {
+              req.signal?.addEventListener("abort", () => reject(new DOMException("Aborted", "AbortError")));
+            });
+          }
+          return {
+            id: req.id,
+            codec: "aac",
+            durationSec: 200,
+            cleanInit: new Uint8Array([9, 9]),
+            mediaPlaylist: {
+              segments: [
+                {
+                  uri: req.id === "slow" ? "https://cdn.example/slow-seg0.m4s" : `https://cdn.example/${req.id}-seg0.m4s`,
+                  duration: 6,
+                  keyURI: "skd://itunes.apple.com/P000000000/s1/e1",
+                },
+              ],
+              keys: ["skd://itunes.apple.com/P000000000/s1/e1"],
+              duration: 200,
+            },
+          };
+        },
+      } as never,
+    });
+
+    const mk = (id: string) => ({
+      id,
+      name: id,
+      artistName: "Artist",
+      albumName: "Album",
+      durationMs: 200_000,
+      artworkUrl: null,
+      url: null,
+      hasLyrics: false,
+      storefront: "cn",
+      enhancedHls: `https://cdn.example/${id}/master.m3u8`,
+    });
+
+    try {
+      await engine.preload(mk("fast"), { warmPrefetchKey: false });
+      await engine.preload(mk("fast"), { warmPrefetchKey: false });
+      assert.equal(keyCalls, 0);
+      assert.deepEqual(resolvedIds, ["fast"]);
+      assert.deepEqual(fetchedSegUrls, ["https://cdn.example/fast-seg0.m4s"]);
+
+      const slowTask = engine.preload(mk("slow"), { warmPrefetchKey: false });
+      await new Promise((r) => setTimeout(r, 15));
+      await engine.preload(mk("second"), { warmPrefetchKey: false });
+      await slowTask;
+
+      assert.equal(keyCalls, 0);
+      assert.deepEqual(abortedSignals, ["https://cdn.example/slow-seg0.m4s"]);
+      assert.deepEqual(resolvedIds, ["fast", "slow", "second"]);
+
+      await engine.preload(mk("slow"), { warmPrefetchKey: false });
+      assert.deepEqual(resolvedIds, ["fast", "slow", "second", "slow"]);
+
+      const loadingTrack = mk("loading-now");
+      const activeLoad = engine.load(loadingTrack);
+      await new Promise((r) => setTimeout(r, 10));
+      await engine.preload(loadingTrack, { warmPrefetchKey: false });
+      assert.deepEqual(resolvedIds, ["fast", "slow", "second", "slow", "loading-now"]);
+      engine.cancelPendingLoad();
+      await activeLoad;
+    } finally {
+      engine.dispose();
+      (globalThis as { MediaSource?: unknown }).MediaSource = originalMediaSource;
+      globalThis.fetch = originalFetch;
+    }
+  });
+});
