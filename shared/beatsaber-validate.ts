@@ -12,7 +12,8 @@ import {
 import {
   LIVE_PROTOCOL_VERSION,
   MAX_CONTROL_MESSAGE_BYTES,
-  MAX_COVER_DATA_URL_BYTES,
+  JPEG_DATA_URL_PREFIX,
+  sanitizeCoverDataUrl,
   MAX_SESSION_START_BYTES,
   MAX_VIEWER_MESSAGE_BYTES,
   type IngestWsControlMessage,
@@ -37,8 +38,6 @@ const MAX_PATCHES_PER_PACKET = 256;
 const MAX_WALLS_PER_PACKET = 128;
 const MAX_HEIGHTS_PER_PACKET = 128;
 
-const JPEG_DATA_URL_PREFIX = "data:image/jpeg;base64,";
-const BASE64_RE = /^[A-Za-z0-9+/]+={0,2}$/;
 const VALID_REASONS: ReadonlySet<string> = new Set(["clear", "fail", "quit", "restart"]);
 
 export type ParseResult<T> = { ok: true; value: T; wireBytes: number } | { ok: false; error: string };
@@ -47,30 +46,13 @@ export function utf8ByteLength(text: string): number {
   return ENCODER.encode(text).byteLength;
 }
 
-// 封面仅接受 <= 96 KiB 的 JPEG data URL，并核对 SOI 魔数 0xFF 0xD8 0xFF，拒绝任意 URL、本地路径与非 JPEG。
 export function decodeCoverJpegBytes(value: unknown): Uint8Array<ArrayBuffer> | null {
-  if (typeof value !== "string" || !value) return null;
-  if (!value.startsWith(JPEG_DATA_URL_PREFIX)) return null;
-  if (value.length > MAX_COVER_DATA_URL_BYTES) return null;
-  const b64 = value.slice(JPEG_DATA_URL_PREFIX.length);
-  if (b64.length < 4 || b64.length % 4 !== 0 || !BASE64_RE.test(b64)) return null;
-  try {
-    const bin = atob(b64);
-    if (bin.length < 3 || bin.charCodeAt(0) !== 0xff || bin.charCodeAt(1) !== 0xd8 || bin.charCodeAt(2) !== 0xff) {
-      return null;
-    }
-    const bytes = new Uint8Array(new ArrayBuffer(bin.length));
-    for (let i = 0; i < bin.length; i++) {
-      bytes[i] = bin.charCodeAt(i);
-    }
-    return bytes;
-  } catch {
-    return null;
-  }
-}
-
-export function sanitizeCoverDataUrl(value: unknown): string | undefined {
-  return decodeCoverJpegBytes(value) ? (value as string) : undefined;
+  const url = sanitizeCoverDataUrl(value);
+  if (!url) return null;
+  const bin = atob(url.slice(JPEG_DATA_URL_PREFIX.length));
+  const bytes = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+  return bytes;
 }
 
 export function parseSessionStart(raw: unknown): SessionStartPayload | null {
@@ -191,7 +173,7 @@ function parseNoteEvent(raw: unknown): LiveNoteEvent | null {
     id, t, st, et, x, y, c, d, sc, pre, post, acc, spd, td, br, cp, finalized: row.finalized,
   };
   if (row.maxScore !== undefined && row.maxScore !== null) {
-    if (row.maxScore !== 115 && row.maxScore !== 85 && row.maxScore !== 20) return null;
+    if (row.maxScore !== 115 && row.maxScore !== 85 && row.maxScore !== 20 && !(et === 3 && row.maxScore === 0)) return null;
     note.maxScore = row.maxScore;
   }
   if (row.cn !== undefined) {

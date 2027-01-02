@@ -13,7 +13,18 @@ export const BINARY_KIND_POSE_CATCHUP = 2;
 export const MAX_SESSION_START_BYTES = 2 * 1024 * 1024;
 export const MAX_CONTROL_MESSAGE_BYTES = 256 * 1024;
 export const MAX_VIEWER_MESSAGE_BYTES = 1024;
-export const MAX_COVER_DATA_URL_BYTES = 96 * 1024;
+export const JPEG_DATA_URL_PREFIX = "data:image/jpeg;base64,";
+const MAX_COVER_JPEG_BYTES = 96 * 1024;
+export const MAX_COVER_DATA_URL_BYTES = JPEG_DATA_URL_PREFIX.length + 4 * Math.ceil(MAX_COVER_JPEG_BYTES / 3);
+
+// 头显按 JPEG 原始字节限长。前三个字节 FF D8 FF 的标准 Base64 编码固定为 /9j/。
+export function sanitizeCoverDataUrl(value: unknown): string | undefined {
+  if (typeof value !== "string" || value.length > MAX_COVER_DATA_URL_BYTES || !value.startsWith(JPEG_DATA_URL_PREFIX)) return undefined;
+  const data = value.slice(JPEG_DATA_URL_PREFIX.length);
+  if (data.length % 4 !== 0 || !data.startsWith("/9j/") || !/^[A-Za-z0-9+/]+={0,2}$/.test(data)) return undefined;
+  return value;
+}
+
 export const MAX_BINARY_BATCH_FRAMES = 512;
 export const MAX_BINARY_FRAME_BYTES = BINARY_HEADER_BYTES + MAX_BINARY_BATCH_FRAMES * FRAME_STRIDE * 4;
 
@@ -189,7 +200,7 @@ export interface LiveNoteEvent {
   c: number;
   d: number;
   sc: number;
-  maxScore?: 115 | 85 | 20;
+  maxScore?: 115 | 85 | 20 | 0;
   pre: number;
   post: number;
   acc: number;

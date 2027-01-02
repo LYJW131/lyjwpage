@@ -14,12 +14,12 @@ import {
   decodePoseBatch,
   encodePoseBatch,
   parseIngestPoseBatch,
+  sanitizeCoverDataUrl,
 } from "./beatsaber-protocol.ts";
 import {
   decodeCoverJpegBytes,
   parseIngestControlMessage,
   parseViewerControlMessage,
-  sanitizeCoverDataUrl,
 } from "./beatsaber-validate.ts";
 
 function makeFrames(count: number, t0 = 1.0): Float32Array {
@@ -193,8 +193,7 @@ test("cover 校验拒绝任意 URL、非 JPEG 与超过 96 KiB 的数据", () =>
 
   // 精确测试 96 KiB 边界：<= 96 KiB 通过，> 96 KiB 丢弃。
   const prefix = "data:image/jpeg;base64,";
-  const maxB64Len = Math.floor((MAX_COVER_DATA_URL_BYTES - prefix.length) / 4) * 4;
-  const maxBytes = Buffer.alloc((maxB64Len / 4) * 3, 0x41);
+  const maxBytes = Buffer.alloc(96 * 1024, 0x41);
   maxBytes[0] = 0xff;
   maxBytes[1] = 0xd8;
   maxBytes[2] = 0xff;
@@ -202,7 +201,7 @@ test("cover 校验拒绝任意 URL、非 JPEG 与超过 96 KiB 的数据", () =>
   assert.ok(atLimit.length <= MAX_COVER_DATA_URL_BYTES);
   assert.equal(sanitizeCoverDataUrl(atLimit), atLimit);
 
-  const overBytes = Buffer.alloc(maxBytes.length + 3, 0x41);
+  const overBytes = Buffer.alloc(maxBytes.length + 1, 0x41);
   overBytes[0] = 0xff;
   overBytes[1] = 0xd8;
   overBytes[2] = 0xff;
@@ -246,7 +245,47 @@ test("超限消息、本地路径、URL 与 HTTP 模式均被拒绝", () => {
   }
 });
 
-test("notes 支持 V 增量字段 cn/sd/maxScore 与 walls，viewer 仅接受合法 ping", () => {
+test("Chroma 的旧版 RGB 灯光值可以随开曲包上报，越界和小数仍拒绝", () => {
+  function withEvent(i: number) {
+    const basicBeatmapEvents = [{ b: 1.25, et: 4, i }];
+    return parseIngestControlMessage(JSON.stringify(validSessionStart({
+      environment: {
+        environmentName: "DefaultEnvironment",
+        chart: { basicBeatmapEvents },
+        chromaPatch: { version: "3.3.0", basicBeatmapEvents },
+      },
+    })));
+  }
+  const rgb = 2_000_000_000 + 0xff_00_ff;
+  const result = withEvent(rgb);
+  assert.ok(result.ok && result.value.type === "session_start");
+  assert.equal(result.value.data.environment.chart?.basicBeatmapEvents?.[0]?.i, rgb);
+  assert.equal(result.value.data.environment.chromaPatch?.basicBeatmapEvents?.[0]?.i, rgb);
+  for (const invalid of [2 ** 31, -(2 ** 31) - 1, 1.25]) assert.equal(withEvent(invalid).ok, false);
+});
+
+test("真机炸弹的 maxScore 为零，同批普通切块和补分仍送达", () => {
+  const base = {
+    t: 3.4, st: 3.4, x: 1, y: 0, d: 8, pre: 0, post: 0, acc: 0, spd: 11,
+    td: 0, br: "", cp: [0.1, 1.1, 0.2], cn: [0, 1, 0], sd: [0, -1, 0], finalized: true,
+  };
+  const result = parseIngestControlMessage(JSON.stringify({
+    type: "notes",
+    data: {
+      sessionId: "quest", seq: 3, sentAtMs: 1_800_000_000_000,
+      notes: [
+        { ...base, id: 1, et: 3, c: 3, sc: 0, maxScore: 0 },
+        { ...base, id: 2, et: 0, c: 1, sc: 82, maxScore: 115, pre: 69, acc: 13, finalized: false },
+      ],
+      notePatches: [{ id: 2, sc: 112, post: 30, acc: 13, finalized: true }],
+    },
+  }));
+  assert.ok(result.ok && result.value.type === "notes");
+  assert.deepEqual(result.value.data.notes?.map((note) => note.maxScore), [0, 115]);
+  assert.equal(result.value.data.notePatches?.[0]?.sc, 112);
+});
+
+test("notes 支持切面、挥动方向、最高分与墙，viewer 仅接受合法 ping", () => {
   const notesMsg = parseIngestControlMessage(JSON.stringify({
     type: "notes",
     data: {

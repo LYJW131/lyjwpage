@@ -122,7 +122,8 @@ function parseLightEvents(raw: unknown): LiveChartBasicBeatmapEvent[] | null {
     if (!row) return null;
     const b = finiteNumber(row.b, -1_000, 1_000_000);
     const et = finiteInt(row.et, -100, 1_000);
-    const i = finiteInt(row.i, -1_000, 1_000_000);
+    // 旧版 Chroma 将 RGB 编在 BeatmapEvent 的有符号 32 位 value 中。
+    const i = finiteInt(row.i, -2_147_483_648, 2_147_483_647);
     if (b === null || et === null || i === null) return null;
     const item: LiveChartBasicBeatmapEvent = { b, et, i };
     if (row.f !== undefined && row.f !== null) {

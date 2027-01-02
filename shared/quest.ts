@@ -1,7 +1,7 @@
 import { mirrorKey } from "@shared/storage";
 
 export const QUEST_STALE_MS = 5 * 60_000;
-export const BEAT_SABER_COVER_URL = "https://www.oculus.com/rich_presence/image/2448060205267927/";
+export const BEAT_SABER_COVER_URL = "/quest/beat-saber.webp";
 export const BEAT_SABER_SONG_COVER_PREFIX = "/api/beatsaber/cover/";
 
 export type QuestPlaying = {
