@@ -36,9 +36,15 @@ class_name = "LivePushRoom"
 [[durable_objects.bindings]]
 name = "STATE"
 class_name = "StateHub"
+[[durable_objects.bindings]]
+name = "BEAT_SABER"
+class_name = "BeatSaberRoom"
 [[migrations]]
 tag = "v1"
 new_sqlite_classes = ["LivePushRoom", "StateHub"]
+[[migrations]]
+tag = "v2"
+new_sqlite_classes = ["BeatSaberRoom"]
 
 
 [observability]
