@@ -1,6 +1,5 @@
 import { PREFETCH_KEY, type Segment } from "amcore-hiro-ts/hls";
 import {
-  decryptClassicMp4,
   decryptFragmentDetailed,
   plausibilityChecker,
   type FragmentKeyset,
@@ -9,8 +8,9 @@ import {
 import { DirectFetchHttpClient } from "amcore-hiro-ts/net";
 import { PlaybackResolver, type PlaybackRequest, type ResolvedStream } from "amcore-hiro-ts/playback";
 import { computeSoundCheck, volumeToLinearGain } from "amcore-hiro-ts/player";
-import { WrapperClient } from "amcore-hiro-ts/wrapper";
+import type { WrapperClient } from "amcore-hiro-ts/wrapper";
 
+import { HiroKeyClient, type KeyFetchImpl } from "@/lib/hiro-player-key";
 import {
   formatAudioQuality,
   STREAM_QUALITY_DEFAULT,
@@ -18,7 +18,7 @@ import {
 } from "@/lib/hiro-player-quality";
 import {
   PLAYBACK_STATE,
-  PLAYER_WRAPPER_ENDPOINT,
+  PLAYER_KEY_ENDPOINT,
   type AudioQualityInfo,
   type PlayerTrack,
 } from "@/lib/web-player";
@@ -27,6 +27,12 @@ const BUFFER_AHEAD_SEC = 28;
 const EVICT_BEHIND_SEC = 45;
 const STREAM_CACHE_MAX = 12;
 const STREAM_CACHE_TTL_MS = 10 * 60 * 1000;
+
+const CATALOG_ONLY_WRAPPER = {
+  m3u8: async () => {
+    throw new Error("Track has no playable catalog stream");
+  },
+} as unknown as WrapperClient;
 
 type MediaSourceCtor = {
   new (): MediaSource;
@@ -110,27 +116,17 @@ export function requiredKeyUriForSegment(
 
 export function buildResolveRequest(
   track: Pick<PlayerTrack, "id" | "storefront" | "enhancedHls">,
-  opts: {
-    classicOnly?: boolean;
-    ahead?: boolean;
-    fallbackWithoutRegion?: boolean;
-    signal?: AbortSignal;
-  } = {},
-): PlaybackRequest {
-  const quality = opts.classicOnly ? "aac-classic" : STREAM_QUALITY_DEFAULT;
-  const qualityPriority = opts.classicOnly ? undefined : [...STREAM_QUALITY_PRIORITY];
-  const region = !opts.fallbackWithoutRegion && track.storefront ? track.storefront : undefined;
-  const enhancedHls =
-    !opts.classicOnly && !opts.fallbackWithoutRegion && track.enhancedHls?.trim()
-      ? track.enhancedHls.trim()
-      : undefined;
+  opts: { ahead?: boolean; signal?: AbortSignal } = {},
+): PlaybackRequest | null {
+  const enhancedHls = track.enhancedHls?.trim() ?? "";
+  if (!enhancedHls) return null;
 
   return {
     id: track.id,
     kind: "catalog",
-    quality,
-    qualityPriority,
-    storefront: region,
+    quality: STREAM_QUALITY_DEFAULT,
+    qualityPriority: [...STREAM_QUALITY_PRIORITY],
+    storefront: track.storefront || undefined,
     enhancedHls,
     ahead: opts.ahead,
     signal: opts.signal,
@@ -233,13 +229,12 @@ type ActiveMseSession = {
 };
 
 export class HiroPlayerEngine {
-  private readonly wrapper: WrapperClient;
+  private readonly keyClient: HiroKeyClient;
   private readonly directHttp: DirectFetchHttpClient;
   private readonly resolver: PlaybackResolver;
   private readonly audio: HTMLAudioElement;
   private readonly callbacks: EngineCallbacks;
 
-  private statusPromise: Promise<void> | null = null;
   private sharedPrefetchKey: KeyIV | null = null;
   private sharedPrefetchPromise: Promise<KeyIV> | null = null;
   private readonly preparedCache = new Map<string, CachedPreparedTrack>();
@@ -249,9 +244,9 @@ export class HiroPlayerEngine {
   private loadGen = 0;
   private loadAbort: AbortController | null = null;
   private mse: ActiveMseSession | null = null;
-  private classicUrl: string | null = null;
 
   private currentTrack: PlayerTrack | null = null;
+  private mediaAttached = false;
   private currentQuality: AudioQualityInfo | null = null;
   private playbackState: number = PLAYBACK_STATE.none;
   private durationMs = 0;
@@ -260,20 +255,23 @@ export class HiroPlayerEngine {
   private repeatOne = false;
   private disposed = false;
 
-  constructor(callbacks: EngineCallbacks = {}, endpoint = PLAYER_WRAPPER_ENDPOINT) {
+  constructor(
+    callbacks: EngineCallbacks = {},
+    endpoint = PLAYER_KEY_ENDPOINT,
+    deps: { fetchImpl?: KeyFetchImpl; resolver?: PlaybackResolver } = {},
+  ) {
     if (!endpoint) {
       throw new Error("Player backend endpoint is not configured");
     }
     this.callbacks = callbacks;
     this.directHttp = new DirectFetchHttpClient();
-    this.wrapper = new WrapperClient({
-      address: endpoint,
-      httpClient: this.directHttp,
-    });
-    this.resolver = new PlaybackResolver({
-      wrapper: this.wrapper,
-      directHttp: this.directHttp,
-    });
+    this.keyClient = new HiroKeyClient(endpoint, deps.fetchImpl);
+    this.resolver =
+      deps.resolver ??
+      new PlaybackResolver({
+        wrapper: CATALOG_ONLY_WRAPPER,
+        directHttp: this.directHttp,
+      });
     this.audio = document.createElement("audio");
     this.audio.preload = "auto";
     this.bindAudioEvents();
@@ -284,7 +282,16 @@ export class HiroPlayerEngine {
   }
 
   get currentTrackId(): string | null {
-    return this.currentTrack?.id ?? null;
+    return this.mediaAttached ? (this.currentTrack?.id ?? null) : null;
+  }
+
+  get canResume(): boolean {
+    return Boolean(
+      this.currentTrack &&
+        this.mediaAttached &&
+        this.playbackState !== PLAYBACK_STATE.none &&
+        this.playbackState !== PLAYBACK_STATE.stopped,
+    );
   }
 
   get audioQuality(): AudioQualityInfo | null {
@@ -312,21 +319,31 @@ export class HiroPlayerEngine {
     this.audio.loop = enabled;
   }
 
-  // 打开弹窗时静默预热 /status 与全站共用的开场 PREFETCH_KEY（adamId=0），避免首播冷启动等待密钥。
+  // 打开弹窗时静默预热全站共用的开场 PREFETCH_KEY（adamId=0），避免首播冷启动等待密钥。
   warmUp(storefront?: string): void {
     if (this.disposed) return;
-    void this.ensureStatus()
-      .then(() => this.ensureSharedPrefetchKey(storefront))
-      .catch(() => undefined);
+    void this.ensureSharedPrefetchKey(storefront).catch(() => undefined);
   }
 
   // 用户在上一首仍在加载时连点切歌，立刻中止旧加载，不让旧请求卡住操作队列。
   cancelPendingLoad(): void {
-    if (this.loadAbort) {
-      this.loadGen++;
-      this.loadAbort.abort();
-      this.loadAbort = null;
+    if (!this.loadAbort) return;
+    this.loadGen++;
+    this.loadAbort.abort();
+    this.loadAbort = null;
+    if (!this.mediaAttached) {
+      this.clearUnattachedState(PLAYBACK_STATE.stopped);
     }
+  }
+
+  private clearUnattachedState(nextState: number): void {
+    this.teardownMedia();
+    this.currentTrack = null;
+    this.mediaAttached = false;
+    this.durationMs = 0;
+    this.setQuality(null);
+    this.setState(nextState);
+    this.emitTime();
   }
 
   private applyGain(): void {
@@ -403,44 +420,6 @@ export class HiroPlayerEngine {
     });
   }
 
-  private ensureStatus(signal?: AbortSignal): Promise<void> {
-    if (!this.statusPromise) {
-      this.statusPromise = this.wrapper
-        .status()
-        .then(() => undefined)
-        .catch((error: unknown) => {
-          this.statusPromise = null;
-          throw error;
-        });
-    }
-    return signal ? raceAbort(this.statusPromise, signal) : this.statusPromise;
-  }
-
-  private async fetchSingleKey(
-    adamId: string,
-    uri: string,
-    storefront: string | undefined,
-    forceRefresh: boolean,
-    signal?: AbortSignal,
-  ): Promise<KeyIV> {
-    await this.ensureStatus(signal);
-    const reqAdam = uri === PREFETCH_KEY ? "0" : adamId;
-    if (forceRefresh) {
-      this.wrapper.invalidateKey(uri);
-    }
-    let fetched: { key: Uint8Array; iv: Uint8Array };
-    try {
-      fetched = await this.wrapper.key(reqAdam, uri, {
-        region: storefront || undefined,
-        signal,
-      });
-    } catch (error) {
-      if (signal?.aborted || !storefront) throw error;
-      fetched = await this.wrapper.key(reqAdam, uri, { signal });
-    }
-    return { key: fetched.key, iv: fetched.iv };
-  }
-
   private ensureSharedPrefetchKey(storefront?: string, forceRefresh = false): Promise<KeyIV> {
     if (!forceRefresh && this.sharedPrefetchKey) {
       return Promise.resolve(this.sharedPrefetchKey);
@@ -448,8 +427,8 @@ export class HiroPlayerEngine {
     if (!forceRefresh && this.sharedPrefetchPromise) {
       return this.sharedPrefetchPromise;
     }
-    const promise = this.ensureStatus()
-      .then(() => this.fetchSingleKey("0", PREFETCH_KEY, storefront, forceRefresh))
+    const promise = this.keyClient
+      .getKey("0", PREFETCH_KEY, { storefront, forceRefresh })
       .then((kv) => {
         this.sharedPrefetchKey = kv;
         return kv;
@@ -470,7 +449,6 @@ export class HiroPlayerEngine {
       this.preparedCache.delete(trackId);
       return null;
     }
-    // 命中后移至末尾保持 LRU 顺序。
     this.preparedCache.delete(trackId);
     this.preparedCache.set(trackId, hit);
     return hit;
@@ -486,24 +464,15 @@ export class HiroPlayerEngine {
     }
   }
 
-  private async resolveStreamWithFallback(
+  private async resolveCatalogStream(
     track: PlayerTrack,
-    opts: { classicOnly?: boolean; ahead?: boolean; signal?: AbortSignal } = {},
+    opts: { ahead?: boolean; signal?: AbortSignal } = {},
   ): Promise<ResolvedStream> {
-    const primary = buildResolveRequest(track, opts);
-    if (!primary.enhancedHls) {
-      await this.ensureStatus(opts.signal);
+    const request = buildResolveRequest(track, opts);
+    if (!request) {
+      throw new Error(`Track ${track.id} has no playable stream`);
     }
-
-    try {
-      return await this.resolver.resolve(primary);
-    } catch (error) {
-      if (opts.signal?.aborted || !primary.storefront) throw error;
-      await this.ensureStatus(opts.signal);
-      return await this.resolver.resolve(
-        buildResolveRequest(track, { ...opts, fallbackWithoutRegion: true }),
-      );
-    }
+    return await this.resolver.resolve(request);
   }
 
   private async fetchSegmentBytes(seg: Segment, signal?: AbortSignal): Promise<Uint8Array> {
@@ -527,20 +496,16 @@ export class HiroPlayerEngine {
 
   // 预取只拿流清单与首片加密分片并预热共用 PREFETCH_KEY，不提前消耗曲目专属 /key 额度。
   async preload(track: PlayerTrack): Promise<void> {
-    if (this.disposed) return;
+    if (this.disposed || !track.enhancedHls?.trim()) return;
     if (this.getCachedPrepared(track.id) || this.preparedInflight.has(track.id)) return;
+    if (!resolveMediaSourceCtor()) return;
     this.preloadAbort?.abort();
     const ac = new AbortController();
     this.preloadAbort = ac;
 
     const task = (async (): Promise<CachedPreparedTrack> => {
-      const mse = resolveMediaSourceCtor();
       const [stream] = await Promise.all([
-        this.resolveStreamWithFallback(track, {
-          classicOnly: !mse,
-          ahead: true,
-          signal: ac.signal,
-        }),
+        this.resolveCatalogStream(track, { ahead: true, signal: ac.signal }),
         this.ensureSharedPrefetchKey(track.storefront).catch(() => undefined),
       ]);
       if (ac.signal.aborted) {
@@ -588,7 +553,11 @@ export class HiroPlayerEngine {
     const promise = (
       uri === PREFETCH_KEY
         ? this.ensureSharedPrefetchKey(session.storefront, forceRefresh)
-        : this.fetchSingleKey(session.stream.id, uri, session.storefront, forceRefresh, signal)
+        : this.keyClient.getKey(session.stream.id, uri, {
+            storefront: session.storefront,
+            forceRefresh,
+            signal,
+          })
     )
       .then((kv) => {
         session.keysByUri.set(uri, kv);
@@ -639,6 +608,7 @@ export class HiroPlayerEngine {
 
     const gen = ++this.loadGen;
     this.teardownMedia();
+    this.mediaAttached = false;
     this.currentTrack = track;
     this.durationMs = track.durationMs;
     this.setQuality(null);
@@ -650,6 +620,10 @@ export class HiroPlayerEngine {
 
     try {
       const mseInfo = resolveMediaSourceCtor();
+      if (!mseInfo) {
+        throw new Error("Browser does not support MediaSource audio playback");
+      }
+
       let stream: ResolvedStream;
       let cachedSeg0: Uint8Array | null = null;
 
@@ -669,34 +643,24 @@ export class HiroPlayerEngine {
           this.preloadAbort?.abort();
           this.preloadAbort = null;
         }
-        if (gen !== this.loadGen || ac.signal.aborted) return;
+        if (gen !== this.loadGen || ac.signal.aborted) {
+          if (gen === this.loadGen) this.clearUnattachedState(PLAYBACK_STATE.stopped);
+          return;
+        }
 
         if (prepared) {
           stream = prepared.stream;
           cachedSeg0 = prepared.seg0Bytes;
         } else {
-          stream = await this.resolveStreamWithFallback(track, {
-            classicOnly: !mseInfo,
-            signal: ac.signal,
-          });
+          stream = await this.resolveCatalogStream(track, { signal: ac.signal });
           if (gen === this.loadGen && !ac.signal.aborted) {
             this.storePrepared(track.id, { stream, seg0Bytes: null, cachedAt: Date.now() });
           }
         }
       }
 
-      if (gen !== this.loadGen || ac.signal.aborted) return;
-
-      if (stream.durationSec > 0) {
-        this.durationMs = Math.round(stream.durationSec * 1000);
-      }
-      this.soundCheckGain = computeSoundCheck(stream.loudness, "track").linearGain;
-      this.applyGain();
-      this.setQuality(formatAudioQuality(stream));
-      this.updateMediaSession(track);
-
-      if (stream.classic) {
-        await this.attachClassicStream(stream, gen, ac.signal, startSec, autoPlay);
+      if (gen !== this.loadGen || ac.signal.aborted) {
+        if (gen === this.loadGen) this.clearUnattachedState(PLAYBACK_STATE.stopped);
         return;
       }
 
@@ -705,19 +669,17 @@ export class HiroPlayerEngine {
       }
 
       const mime = mseMimeTypeForStream(stream);
-      if (!mseInfo || !mseInfo.ctor.isTypeSupported(mime)) {
-        const classicStream = await this.resolveStreamWithFallback(track, {
-          classicOnly: true,
-          signal: ac.signal,
-        });
-        if (gen !== this.loadGen || ac.signal.aborted) return;
-        if (classicStream.classic) {
-          this.setQuality(formatAudioQuality(classicStream));
-          await this.attachClassicStream(classicStream, gen, ac.signal, startSec, autoPlay);
-          return;
-        }
+      if (!mseInfo.ctor.isTypeSupported(mime)) {
         throw new Error(`Browser does not support ${mime}`);
       }
+
+      if (stream.durationSec > 0) {
+        this.durationMs = Math.round(stream.durationSec * 1000);
+      }
+      this.soundCheckGain = computeSoundCheck(stream.loudness, "track").linearGain;
+      this.applyGain();
+      this.setQuality(formatAudioQuality(stream));
+      this.updateMediaSession(track);
 
       void prefetchKeyWarm;
       await this.attachMseStream(
@@ -732,50 +694,16 @@ export class HiroPlayerEngine {
         cachedSeg0,
       );
     } catch (error) {
-      if (gen !== this.loadGen || isAbortError(error) || ac.signal.aborted) return;
-      this.setState(PLAYBACK_STATE.stopped);
+      if (gen !== this.loadGen) return;
+      const aborted = isAbortError(error) || ac.signal.aborted;
+      this.clearUnattachedState(PLAYBACK_STATE.stopped);
+      if (aborted) return;
       throw error;
+    } finally {
+      if (this.loadAbort === ac) {
+        this.loadAbort = null;
+      }
     }
-  }
-
-  private async attachClassicStream(
-    stream: ResolvedStream,
-    gen: number,
-    signal: AbortSignal,
-    startSec: number,
-    autoPlay: boolean,
-  ): Promise<void> {
-    const classic = stream.classic!;
-    const resp = await this.directHttp.do({
-      method: "GET",
-      url: classic.asset.url,
-      headers: classic.cdnHeaders,
-      signal,
-    });
-    if (gen !== this.loadGen || signal.aborted) return;
-    if (resp.status < 200 || resp.status >= 300) {
-      throw new Error(`Audio CDN returned ${resp.status}`);
-    }
-    const decrypted = decryptClassicMp4(resp.body, classic.keysByTrack);
-    const blob = new Blob([asArrayBufferSlice(decrypted.data)], { type: "audio/mp4" });
-    const url = URL.createObjectURL(blob);
-    this.classicUrl = url;
-    this.audio.src = url;
-    this.audio.load();
-
-    if (startSec > 0) {
-      await waitForEvent(this.audio, "loadedmetadata", signal);
-      if (gen !== this.loadGen || signal.aborted) return;
-      const dur = Number.isFinite(this.audio.duration) ? this.audio.duration : stream.durationSec;
-      this.audio.currentTime = dur > 0 ? Math.min(startSec, dur) : startSec;
-    }
-
-    if (autoPlay) {
-      await this.safePlay();
-    } else {
-      this.setState(PLAYBACK_STATE.paused);
-    }
-    this.emitTime();
   }
 
   private async attachMseStream(
@@ -849,6 +777,7 @@ export class HiroPlayerEngine {
     if (gen !== this.loadGen || signal.aborted) {
       keyBgAbort.abort();
       URL.revokeObjectURL(objectUrl);
+      if (gen === this.loadGen) this.clearUnattachedState(PLAYBACK_STATE.stopped);
       return;
     }
 
@@ -865,7 +794,10 @@ export class HiroPlayerEngine {
 
     const initPromise = this.appendToBuffer(session, stream.cleanInit!, gen, signal);
     const [segBytes, neededKey] = await Promise.all([segBytesPromise, neededKeyPromise, initPromise]);
-    if (gen !== this.loadGen || this.mse !== session || signal.aborted) return;
+    if (gen !== this.loadGen || this.mse !== session || signal.aborted) {
+      if (gen === this.loadGen) this.clearUnattachedState(PLAYBACK_STATE.stopped);
+      return;
+    }
 
     if (initialIdx === 0 && segBytes && !cachedSeg0) {
       const hit = this.preparedCache.get(stream.id);
@@ -874,8 +806,13 @@ export class HiroPlayerEngine {
 
     if (initialIdx >= 0 && segBytes) {
       await this.decryptAndAppendSegment(session, initialIdx, segBytes, neededUri, neededKey, gen, signal);
-      if (gen !== this.loadGen || this.mse !== session || signal.aborted) return;
+      if (gen !== this.loadGen || this.mse !== session || signal.aborted) {
+        if (gen === this.loadGen) this.clearUnattachedState(PLAYBACK_STATE.stopped);
+        return;
+      }
     }
+
+    this.mediaAttached = true;
 
     const clampedStart = media.duration > 0 ? Math.min(startSec, Math.max(0, media.duration - 0.1)) : startSec;
     if (clampedStart > 0) {
@@ -1101,7 +1038,7 @@ export class HiroPlayerEngine {
   }
 
   async play(): Promise<void> {
-    if (!this.currentTrack) return;
+    if (!this.canResume) return;
     if (this.audio.ended) {
       await this.seekTo(0);
     }
@@ -1116,6 +1053,7 @@ export class HiroPlayerEngine {
   }
 
   async seekTo(seconds: number): Promise<void> {
+    if (!this.mediaAttached) return;
     const durationSec = this.currentDurationMs / 1000;
     const clamped = Math.max(0, durationSec > 0 ? Math.min(seconds, Math.max(0, durationSec - 0.1)) : seconds);
     const session = this.mse;
@@ -1165,12 +1103,7 @@ export class HiroPlayerEngine {
 
   stop(): void {
     this.loadGen++;
-    this.teardownMedia();
-    this.currentTrack = null;
-    this.durationMs = 0;
-    this.setQuality(null);
-    this.setState(PLAYBACK_STATE.none);
-    this.emitTime();
+    this.clearUnattachedState(PLAYBACK_STATE.none);
   }
 
   dispose(): void {
@@ -1178,8 +1111,8 @@ export class HiroPlayerEngine {
     this.preloadAbort?.abort();
     this.preparedCache.clear();
     this.preparedInflight.clear();
+    this.keyClient.clear();
     this.stop();
-    this.wrapper.close();
   }
 
   private teardownMedia(): void {
@@ -1199,11 +1132,6 @@ export class HiroPlayerEngine {
       } catch {
       }
       URL.revokeObjectURL(old.objectUrl);
-    }
-
-    if (this.classicUrl) {
-      URL.revokeObjectURL(this.classicUrl);
-      this.classicUrl = null;
     }
 
     this.audio.pause();

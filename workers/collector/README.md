@@ -97,7 +97,7 @@ cron 每分钟响一次，按登记表（`src/registry.ts`）挑出该跑的任�
   每次部署从空缓存开始，期限按响应的 `Cache-Control`（出错的响应是 `no-store`，不进缓存）。默认 `fetch` 是挡在它前面的一层，
   预检、方法、来源判断和 CORS 头每次按这次请求现做（`src/apple-music-http.ts`），再经 `APPLE_LOOKUPS` 调 `AppleLookups`，
   所以缓存里的响应不带 CORS 头。
-- **`/api/player/*`**：Web 播放器到 `hiro-manager` 的只读代理（`src/player-proxy.ts#proxyPlayerWrapper`），
+- **`/api/player/key`**：Web 播放器到 `hiro-manager` 的只读密钥代理（`src/player-proxy.ts#proxyPlayerKey`），
   由默认 `fetch` 直接回、不进缓存，规则见下文「Web 播放器代理」。
 - **写入时补全**：`Collector.enrichTrack(music, upcomingTracks)` 查当前曲目与队列里接下来几首（`shared/playing-queue.ts#PRELOAD_AHEAD`）的目录、当前曲目的动态封面，每段各自限时
   （`shared/track-enrichment.ts` 的 `WRITE_BUDGET`），目录与队列并行、动态封面排在目录之后；播放器上报（`source` 为 `mac` / `omarchy`，即 Ringo）带纯数字目录 `trackId` 时优先按 ID 直查（`shared/apple-music.ts#lookupTrack`，先查 `storefront` 再试 `APPLE_MUSIC_STOREFRONT`，资料库私有 ID 如 `i.xxx` 或查不到时退回搜索）；某段失败或超时只丢那一段、
@@ -108,12 +108,12 @@ cron 每分钟响一次，按登记表（`src/registry.ts`）挑出该跑的任�
 
 ### Web 播放器代理（hiro-manager）
 
-网页播放器基于 `amcore-hiro-ts` 在浏览器本地解密播放，访客无需自带 Apple Music 订阅。本 Worker 只代理轻量控制接口，音频媒体段由浏览器直接从 Apple CDN 拉取。
+网页播放器基于 `amcore-hiro-ts` 在浏览器本地解密播放，访客无需自带 Apple Music 订阅。曲目流清单直接来自 `/api/catalog` 返回的 `enhancedHls`，本 Worker 只代理 `/api/player/key` 轻量密钥接口，音频媒体段由浏览器直接从 Apple CDN 拉取。
 
-- **白名单子路径与参数**：只接受 `GET` 请求，放行 `shared/apple-music-paths.ts#PLAYER_WRAPPER_SUBPATHS` 里的 `/status`、`/m3u8`、`/key`、`/classic` 四条子路径（`src/player-proxy.ts#buildUpstreamPath`），逐项过滤查询参数；拒绝视频流（`kind=mv`、`media=video`），`/key` 强制 `format=aes128cbc`，所有管理与写操作端点不可达。
-- **来源限制**：请求必须通过 `ALLOWED_ORIGINS` 白名单校验（`shared/http-origins.ts#isAllowedOrigin`），带 `Origin` 看它，同源 `GET` 按请求自身源校验；未通过一律回 403。`/status` 与失败响应带 `Cache-Control: no-store`，其余成功响应允许浏览器私有短期缓存（`private, max-age=300`，不进共享边缘缓存）。
-- **上游凭据**：`HIRO_MANAGER_URL` 配在 `wrangler.toml` `[vars]`（配合 `global_fetch_strictly_public` 访问同账号自定义域），Bearer 令牌走 Secret `HIRO_MANAGER_TOKEN`。本地回环地址（`127.0.0.1` / `localhost`）允许缺省令牌以便本地直连只读 wrapper，远端地址缺令牌时回 503。
-- **歌词兜底**：当凭据 KV 中缺少 Mac 上报的 user token 时，`/api/lyrics` 会经 `src/player-proxy.ts#fetchWrapperLyrics` 向 `hiro-manager` 的 `/lyrics` 兜底取词。
+- **最小暴露面与参数校验**：只接受 `GET /api/player/key`（`shared/apple-music-paths.ts#PLAYER_KEY_PATH`，`src/player-proxy.ts#buildKeyUpstreamPath`），逐项过滤查询参数；拒绝视频密钥（`kind=mv`）、强制 `format=aes128cbc`，其余路径（`/status`、`/m3u8`、`/classic` 与所有管理/写接口）均不可达。
+- **来源限制与缓存**：请求必须通过 `ALLOWED_ORIGINS` 白名单校验（`shared/http-origins.ts#isAllowedOrigin`），带 `Origin` 看它，同源 `GET` 按请求自身源校验；未通过一律回 403。成功响应允许浏览器私有短期缓存（`private, max-age=300`，不进共享边缘缓存），失败响应带 `Cache-Control: no-store`。
+- **上游通路与限流**：生产经同账号 Cloudflare Service Binding `HIRO_MANAGER`（指向 `hiro-manager` 的具名内部入口 `LyjwpageInternal`，无公网出站、无静态 API Key），透传访客真实 IP（`X-Hiro-Client-IP`）由 `hiro-manager` 执行单 IP 回源并发上限与全局池保护（无单日限、429 不自动封禁）；站点网关另对 `/api/player/key` 施加独立按 IP 低 TPS 限流（`wrangler.jsonc` 的 `PLAYER_KEY_BURST_LIMIT` / `PLAYER_KEY_MINUTE_LIMIT`）。本地开发未挂 Service Binding 时仅接受回环地址 `HIRO_MANAGER_URL`（`127.0.0.1` / `localhost`）直连只读 wrapper，非回环地址直接回 503。
+- **歌词兜底**：当凭据 KV 缺少 Mac 上报的 user token、被拒或查询非默认店面跨区歌词时，`/api/lyrics` 会经 `src/player-proxy.ts#fetchWrapperLyrics` 走同一条 `HIRO_MANAGER` 内部入口向 `hiro-manager` 的 `/lyrics` 兜底取词。
 
 ## COLLECTOR_KV 的键
 
@@ -138,15 +138,13 @@ cron 每分钟响一次，按登记表（`src/registry.ts`）挑出该跑的任�
 | `CLOUDFLARE_METRICS_TOKEN` | 账号分析、Workers 脚本与构建读取；健康汇总另要 Workers Observability 写（遥测查询接口只认写权限） |
 | `PAGESPEED_API_KEY` | Google PageSpeed Insights |
 | `APPLE_MUSIC_OWNER_NAME` | Apple ID 上的真名：`apple-recent` 出站前把它（含 URL 编码形式）换成 `src/jobs/apple-recent.ts#OWNER_ALIAS`，自己的歌单、音乐回忆署名与个人电台标题不露真名；缺了 `apple-recent` 跳过，宁可不更新也不漏 |
-| `HIRO_MANAGER_TOKEN` | `hiro-manager` 的 Bearer 令牌，供 `/api/player/*` 只读代理与歌词兜底使用；远端 `HIRO_MANAGER_URL` 缺少时 `/api/player/*` 回 503 |
 
 `SITE_WORKER_TAG`（site Worker 的 Builds tag）与 `SITE_ANALYTICS_SITES`（JSON：`{"lyjw.me":"<site_tag>","lyjw131.com":"<site_tag>"}`，两站缺一不可）是 `[vars]` 配置；缺哪个跳过哪个任务，不算故障。
 
-Apple Music 的 user token 读共享凭据 KV（`CREDENTIALS`，Mac 上报器推来的）；`HIRO_MANAGER_URL`、
-`ALLOWED_ORIGINS`（Apple Music HTTP 路径的 CORS 与 `/api/player/*` 来源校验名单）在 `[vars]`。
+Apple Music 的 user token 读共享凭据 KV（`CREDENTIALS`，Mac 上报器推来的）；`ALLOWED_ORIGINS`（Apple Music HTTP 路径的 CORS 与 `/api/player/key` 来源校验名单）在 `[vars]`。
 
 绑定：`COLLECTOR_KV`、`LAG`、`CREDENTIALS`、`APPLE_CACHE` 四个 KV，`CORE`（`core` 的 `StateCore`），
-`APPLE_LOOKUPS`（指向本 Worker 自己的 `AppleLookups`），`DIGEST`（`ai` 的 `Digest`，契约 `shared/digest.ts`），D1 `HISTORY`（`lyjwpage-history`），Durable Object `CRON_SLOTS`（本 Worker 自己的 `CronSlots`，按任务认领格；迁移在 `wrangler.toml#migrations`）。D1 表结构归 `workers/core/migrations` 管：新表先在 core 那边
+`APPLE_LOOKUPS`（指向本 Worker 自己的 `AppleLookups`），`DIGEST`（`ai` 的 `Digest`，契约 `shared/digest.ts`），`HIRO_MANAGER`（同账号 `hiro-manager` 的 `LyjwpageInternal` 具名内部入口），D1 `HISTORY`（`lyjwpage-history`），Durable Object `CRON_SLOTS`（本 Worker 自己的 `CronSlots`，按任务认领格；迁移在 `wrangler.toml#migrations`）。D1 表结构归 `workers/core/migrations` 管：新表先在 core 那边
 应用（命令见 [长期归档](../../docs/state-storage.md#长期归档d1)），再发布本 Worker。
 
 ## 部署

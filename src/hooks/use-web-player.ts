@@ -18,7 +18,7 @@ import {
   isPlayableItem,
   parsePlayableSource,
   PLAYBACK_STATE,
-  PLAYER_WRAPPER_ENDPOINT,
+  PLAYER_KEY_ENDPOINT,
   setCachedPlaylist,
   type AudioQualityInfo,
   type PlayerTrack,
@@ -140,7 +140,7 @@ function fallbackTrackForSync(songId: string, source: SyncSource): PlayerTrack {
 
 export function useWebPlayerState(): WebPlayer {
   const [status, setStatus] = useState<WebPlayerStatus>(
-    PLAYER_WRAPPER_ENDPOINT ? "idle" : "unavailable",
+    PLAYER_KEY_ENDPOINT ? "idle" : "unavailable",
   );
   const [error, setError] = useState<string | null>(null);
   const [item, setItem] = useState<ListeningItem | null>(null);
@@ -348,12 +348,12 @@ export function useWebPlayerState(): WebPlayer {
         setStatus(
           activeRef.current || engine.currentTrackId
             ? "ready"
-            : PLAYER_WRAPPER_ENDPOINT
+            : PLAYER_KEY_ENDPOINT
               ? "idle"
               : "unavailable",
         );
       } else {
-        setStatus(PLAYER_WRAPPER_ENDPOINT ? "idle" : "unavailable");
+        setStatus(PLAYER_KEY_ENDPOINT ? "idle" : "unavailable");
       }
     },
     [resetSyncSession],
@@ -480,7 +480,7 @@ export function useWebPlayerState(): WebPlayer {
       openRef.current = true;
       setError(null);
       const source = parsePlayableSource(targetItem);
-      const warmEngine = PLAYER_WRAPPER_ENDPOINT
+      const warmEngine = PLAYER_KEY_ENDPOINT
         ? ensureEngine()
             .then((engine) => {
               engine.warmUp(source?.storefront);
@@ -543,7 +543,7 @@ export function useWebPlayerState(): WebPlayer {
   const openDialog = useCallback(() => {
     setOpen(true);
     openRef.current = true;
-    if (PLAYER_WRAPPER_ENDPOINT) {
+    if (PLAYER_KEY_ENDPOINT) {
       void ensureEngine()
         .then((engine) => engine.warmUp())
         .catch(() => {});
@@ -571,7 +571,7 @@ export function useWebPlayerState(): WebPlayer {
       if (
         activeRef.current &&
         activeItemRef.current?.id === currentItem.id &&
-        engine.currentTrackId &&
+        engine.canResume &&
         activeIndexRef.current >= 0
       ) {
         await engine.play();
@@ -579,11 +579,19 @@ export function useWebPlayerState(): WebPlayer {
         return;
       }
 
-      const tracks = await resolveTracksForItem(currentItem);
+      const existingTracks =
+        activeItemRef.current?.id === currentItem.id && activeQueueRef.current.length > 0
+          ? activeQueueRef.current
+          : null;
+      const tracks = existingTracks ?? (await resolveTracksForItem(currentItem));
       if (tracks.length === 0) {
         throw new Error("No playable tracks found");
       }
-      await startTrackAt(engine, currentItem, tracks, 0, { autoPlay: true });
+      const startIndex =
+        existingTracks && activeIndexRef.current >= 0 && activeIndexRef.current < tracks.length
+          ? activeIndexRef.current
+          : 0;
+      await startTrackAt(engine, currentItem, tracks, startIndex, { autoPlay: true });
     });
   }, [cancelSyncFollow, ensureEngine, resolveTracksForItem, runExclusive, startTrackAt]);
 
@@ -987,7 +995,7 @@ export function useWebPlayerState(): WebPlayer {
   }, [runExclusive, syncIsCurrent, syncing]);
 
   const startSync = useCallback(() => {
-    if (!PLAYER_WRAPPER_ENDPOINT) return;
+    if (!PLAYER_KEY_ENDPOINT) return;
     if (syncingRef.current) {
       const current = syncItemRef.current;
       if (current) {
@@ -1072,7 +1080,7 @@ export function useWebPlayerState(): WebPlayer {
       toggleSync,
       startSync,
       syncing,
-      syncAvailable: Boolean(PLAYER_WRAPPER_ENDPOINT && syncSource.songId),
+      syncAvailable: Boolean(PLAYER_KEY_ENDPOINT && syncSource.songId),
       syncWaiting:
         syncing &&
         (!syncSource.songId || !syncSource.track || syncSource.track.state !== "playing"),

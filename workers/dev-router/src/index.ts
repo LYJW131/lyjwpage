@@ -1,6 +1,6 @@
 // Wrangler 多配置模式只有第一个 Worker 获得端口，其余本地入口必须通过绑定转发。
 
-import { APPLE_MUSIC_HTTP_PATHS, playerWrapperSubpath } from "../../../shared/apple-music-paths";
+import { APPLE_MUSIC_HTTP_PATHS, isPlayerKeyPath } from "../../../shared/apple-music-paths";
 
 type Fetcher = { fetch(input: Request | string, init?: RequestInit): Promise<Response> };
 
@@ -44,7 +44,7 @@ const router = {
       return env.INGRESS.fetch(request);
     }
 
-    if (playerWrapperSubpath(url.pathname)) {
+    if (isPlayerKeyPath(url.pathname)) {
       return env.COLLECTOR.fetch(request);
     }
 

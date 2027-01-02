@@ -11,11 +11,11 @@ function request(url: string, headers: Record<string, string> = {}): Request {
 }
 
 test("同源 GET 不带 Origin 时按请求自己的源校验", () => {
-  const sameOrigin = request("https://lyjw.me/api/player/status", { "Sec-Fetch-Site": "same-origin" });
+  const sameOrigin = request("https://lyjw.me/api/player/key", { "Sec-Fetch-Site": "same-origin" });
   assert.equal(requestOrigin(sameOrigin), "https://lyjw.me");
   assert.equal(isAllowedOrigin(sameOrigin, env), true);
 
-  const apiDomain = request("https://api.homepage.lyjw.llc/api/player/status", { "Sec-Fetch-Site": "same-origin" });
+  const apiDomain = request("https://api.homepage.lyjw.llc/api/player/key", { "Sec-Fetch-Site": "same-origin" });
   assert.equal(isAllowedOrigin(apiDomain, env), false, "请求自己的源不在名单里照样拒绝");
 });
 

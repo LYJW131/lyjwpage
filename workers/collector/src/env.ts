@@ -10,6 +10,7 @@ export interface Env extends OriginEnv {
   CREDENTIALS: KVNamespace;
   APPLE_CACHE?: KVNamespace;
   APPLE_LOOKUPS: Pick<Fetcher, "fetch">;
+  HIRO_MANAGER?: Pick<Fetcher, "fetch">;
   CORE: StateCoreRpc;
   DIGEST?: DigestRpc;
   HISTORY?: D1Database;
@@ -24,7 +25,6 @@ export interface Env extends OriginEnv {
   SITE_ANALYTICS_SITES?: string;
 
   HIRO_MANAGER_URL?: string;
-  HIRO_MANAGER_TOKEN?: string;
 
   GITHUB_TOKEN?: string;
   GITHUB_DISPATCH_TOKEN?: string;

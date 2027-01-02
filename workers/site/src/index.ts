@@ -436,6 +436,25 @@ async function routeRequest(request: Request, env: Env, ctx: ExecutionContext): 
         return errorResponse(429, "Too many requests");
       }
       return env.COLLECTOR_SERVICE.fetch(request);
+    case "player-key": {
+      if (!isProduction(env)) return backendRedirect(env, url);
+      const clientIp = request.headers.get("CF-Connecting-IP") ?? "";
+      const [burst, minute] = await Promise.all([
+        env.PLAYER_KEY_BURST_LIMIT.limit({ key: clientIp }),
+        env.PLAYER_KEY_MINUTE_LIMIT.limit({ key: clientIp }),
+      ]);
+      if (!burst.success || !minute.success) {
+        return new Response("Too many requests", {
+          status: 429,
+          headers: {
+            "Cache-Control": NO_STORE,
+            "Content-Type": "text/plain; charset=utf-8",
+            "Retry-After": burst.success ? "15" : "5",
+          },
+        });
+      }
+      return env.COLLECTOR_SERVICE.fetch(request);
+    }
     case "error-relay": {
       if (!isSiteOrigin(request)) return errorResponse(403, "Foreign origin");
       if (!(await env.RELAY_LIMIT.limit({ key: request.headers.get("CF-Connecting-IP") ?? "" })).success) {

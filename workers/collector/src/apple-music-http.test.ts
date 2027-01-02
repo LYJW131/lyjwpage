@@ -51,46 +51,34 @@ test("the gateway answers preflight, method and origin itself, then adds CORS ar
   assert.deepEqual(forwarded, [LYRICS]);
 });
 
-test("player proxy forwards allowlisted routes to hiro-manager with bearer auth and rejects disallowed origins or subpaths", async () => {
-  const upstreamCalls: Array<{ url: string; auth: string | null }> = [];
-  globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) => {
-    const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
-    const headers = new Headers(init?.headers);
-    upstreamCalls.push({ url, auth: headers.get("Authorization") });
-    return Response.json({ code: 0, msg: "SUCCESS", data: { ready: true, regions: ["cn", "jp"] } });
-  }) as typeof fetch;
-
+test("player key proxy forwards via HIRO_MANAGER Service Binding with visitor IP and blocks non-key routes", async () => {
+  const bindingCalls: Array<{ url: string; clientIp: string | null }> = [];
   const env = {
     ...gatewayEnv(),
-    HIRO_MANAGER_URL: "https://hm.amdl.dev",
-    HIRO_MANAGER_TOKEN: "hm_secret_token",
-  } as Env;
-
-  const statusRes = await serveAppleMusic(
-    new Request(`${SITE}/api/player/status`, { headers: { Origin: SITE } }),
-    env,
-  );
-  assert.equal(statusRes.status, 200);
-  assert.equal(statusRes.headers.get("Access-Control-Allow-Origin"), SITE);
-  assert.equal(statusRes.headers.get("Cache-Control"), "no-store");
-  assert.deepEqual(upstreamCalls[0], {
-    url: "https://hm.amdl.dev/status",
-    auth: "Bearer hm_secret_token",
-  });
+    HIRO_MANAGER: {
+      fetch: async (input: RequestInfo | URL) => {
+        const req = input instanceof Request ? input : new Request(input);
+        bindingCalls.push({ url: req.url, clientIp: req.headers.get("X-Hiro-Client-IP") });
+        return Response.json({ code: 0, msg: "SUCCESS", data: { arch: "aes128cbc", key: "k", iv: "v" } });
+      },
+    },
+  } as unknown as Env;
 
   const keyRes = await serveAppleMusic(
     new Request(`${SITE}/api/player/key?adamId=12345&uri=skd://itunes.apple.com/P1/s1/e1&format=x86&region=JP`, {
-      headers: { Origin: SITE },
+      headers: { Origin: SITE, "CF-Connecting-IP": "203.0.113.42" },
     }),
     env,
   );
   assert.equal(keyRes.status, 200);
-  assert.equal(
-    upstreamCalls[1]?.url,
-    "https://hm.amdl.dev/key?adamId=12345&uri=skd%3A%2F%2Fitunes.apple.com%2FP1%2Fs1%2Fe1&format=aes128cbc&region=jp",
-  );
+  assert.equal(keyRes.headers.get("Access-Control-Allow-Origin"), SITE);
+  assert.equal(keyRes.headers.get("Cache-Control"), "private, max-age=300");
+  assert.deepEqual(bindingCalls[0], {
+    url: "https://hiro-manager.internal/key?adamId=12345&uri=skd%3A%2F%2Fitunes.apple.com%2FP1%2Fs1%2Fe1&format=aes128cbc&region=jp",
+    clientIp: "203.0.113.42",
+  });
 
-  // 禁止 MV 密钥、外域、非 GET、以及非白名单路径（如 admin / license）
+  // 禁止 MV 密钥、外域、非 GET，以及 /status /m3u8 /classic /admin 等已收敛路由
   assert.equal(
     (await serveAppleMusic(
       new Request(`${SITE}/api/player/key?adamId=12345&uri=skd://x&kind=mv`, { headers: { Origin: SITE } }),
@@ -100,41 +88,40 @@ test("player proxy forwards allowlisted routes to hiro-manager with bearer auth 
   );
   assert.equal(
     (await serveAppleMusic(
-      new Request(`${SITE}/api/player/status`, { headers: { Origin: "https://evil.example" } }),
+      new Request(`${SITE}/api/player/key?adamId=12345&uri=skd://x`, { headers: { Origin: "https://evil.example" } }),
       env,
     )).status,
     403,
   );
   assert.equal(
     (await serveAppleMusic(
-      new Request(`${SITE}/api/player/status`, { method: "POST", headers: { Origin: SITE } }),
+      new Request(`${SITE}/api/player/key?adamId=12345&uri=skd://x`, { method: "POST", headers: { Origin: SITE } }),
       env,
     )).status,
     405,
   );
-  assert.equal(
-    (await serveAppleMusic(
-      new Request(`${SITE}/api/player/admin`, { headers: { Origin: SITE } }),
-      env,
-    )).status,
-    404,
-  );
+  for (const dropped of ["/api/player/status", "/api/player/m3u8?adamId=1", "/api/player/classic?adamId=1", "/api/player/admin"]) {
+    assert.equal(
+      (await serveAppleMusic(new Request(`${SITE}${dropped}`, { headers: { Origin: SITE } }), env)).status,
+      404,
+    );
+  }
 
-  // 远端非回环地址缺 token 时拒绝转发
-  const missingToken = await serveAppleMusic(
-    new Request(`${SITE}/api/player/status`, { headers: { Origin: SITE } }),
-    { ...env, HIRO_MANAGER_TOKEN: "" } as Env,
+  // 未配置 Service Binding 且非回环地址时回 503，不走公网 HTTP 转发
+  const unconfigured = await serveAppleMusic(
+    new Request(`${SITE}/api/player/key?adamId=12345&uri=skd://x`, { headers: { Origin: SITE } }),
+    { ...gatewayEnv(), HIRO_MANAGER_URL: "https://hm.amdl.dev" } as Env,
   );
-  assert.equal(missingToken.status, 503);
+  assert.equal(unconfigured.status, 503);
 });
 
-test("player proxy allows local loopback hiro-manager without bearer token", async () => {
-  const upstreamCalls: Array<{ url: string; auth: string | null }> = [];
+test("player key proxy falls back to local loopback HIRO_MANAGER_URL for dev", async () => {
+  const upstreamCalls: Array<{ url: string; clientIp: string | null }> = [];
   globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) => {
     const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
     const headers = new Headers(init?.headers);
-    upstreamCalls.push({ url, auth: headers.get("Authorization") });
-    return Response.json({ code: 0, msg: "SUCCESS", data: { m3u8: "https://cdn.example/master.m3u8" } });
+    upstreamCalls.push({ url, clientIp: headers.get("X-Hiro-Client-IP") });
+    return Response.json({ code: 0, msg: "SUCCESS", data: { arch: "aes128cbc", key: "k", iv: "v" } });
   }) as typeof fetch;
 
   const env = {
@@ -143,15 +130,15 @@ test("player proxy allows local loopback hiro-manager without bearer token", asy
   } as Env;
 
   const res = await serveAppleMusic(
-    new Request("http://localhost:8788/api/player/m3u8?adamId=999&region=cn", {
+    new Request("http://localhost:8788/api/player/key?adamId=999&uri=skd://itunes.apple.com/P9/s1/e1&region=cn", {
       headers: { Origin: "http://localhost:3211" },
     }),
     env,
   );
   assert.equal(res.status, 200);
   assert.deepEqual(upstreamCalls[0], {
-    url: "http://127.0.0.1:18789/m3u8?adamId=999&region=cn",
-    auth: null,
+    url: "http://127.0.0.1:18789/key?adamId=999&uri=skd%3A%2F%2Fitunes.apple.com%2FP9%2Fs1%2Fe1&format=aes128cbc&region=cn",
+    clientIp: null,
   });
 });
 

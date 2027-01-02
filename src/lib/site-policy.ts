@@ -1,5 +1,9 @@
 import { AI_HTTP_PATHS, MCP_PATH } from "@shared/ai-paths";
-import { isAppleMusicHttpPath } from "@shared/apple-music-paths";
+import {
+  APPLE_MUSIC_HTTP_PATHS,
+  isPlayerKeyPath,
+  isPlayerPrefixPath,
+} from "@shared/apple-music-paths";
 import { IMAGE_PATH_PREFIX } from "@shared/asset-url";
 import { LIVE_SOCKET_PATH } from "@shared/live-heartbeat";
 import { lagViewKeyByPath, STATUS_VIEWS, type LagViewKey } from "@shared/status-views";
@@ -46,6 +50,7 @@ export type GatewayClass =
         | "core"
         | "ai"
         | "collector"
+        | "player-key"
         | "error-relay"
         | "image-proxy"
         | "image-object"
@@ -159,7 +164,9 @@ export function archivedAssetHeaders(object: {
 
 export function classifyGatewayRequest(method: string, pathname: string): GatewayClass {
   if (AI_HTTP_PATHS.has(pathname) || pathname.startsWith(`${MCP_PATH}/`)) return { kind: "ai" };
-  if (isAppleMusicHttpPath(pathname)) return { kind: "collector" };
+  if (isPlayerKeyPath(pathname)) return { kind: "player-key" };
+  if (isPlayerPrefixPath(pathname)) return { kind: "invalid" };
+  if (APPLE_MUSIC_HTTP_PATHS.has(pathname)) return { kind: "collector" };
   // core 的假数据注入端点只给本地 dev-router 用，生产网关不转发，即便 core 误开了 DEV_OVERRIDES。
   if (pathname.startsWith("/api/dev/")) return { kind: "invalid" };
   if (pathname === LIVE_SOCKET_PATH || (pathname.startsWith("/api/") && pathname !== APP_VERSION_PATH)) {

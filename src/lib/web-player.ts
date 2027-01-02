@@ -1,11 +1,11 @@
 import { workerUrl } from "@/lib/worker-url";
-import { CATALOG_PATH, PLAYER_WRAPPER_PREFIX } from "@shared/apple-music-paths";
+import { CATALOG_PATH, PLAYER_KEY_PATH } from "@shared/apple-music-paths";
 import type { ListeningItem } from "@shared/types";
 
 // 客户端环境变量必须用完整字面量，构建替换不支持解构或动态取键。
-export const PLAYER_WRAPPER_ENDPOINT = workerUrl(
+export const PLAYER_KEY_ENDPOINT = workerUrl(
   process.env.PUBLIC_BACKEND_URL,
-  PLAYER_WRAPPER_PREFIX,
+  PLAYER_KEY_PATH,
 );
 
 const CATALOG_ENDPOINT = workerUrl(process.env.PUBLIC_BACKEND_URL, CATALOG_PATH);
