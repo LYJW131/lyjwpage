@@ -2,7 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 
 // bash 与测试跑的是 PR 的代码：名字像凭据的变量一律不给，GitHub 的输出文件也不给（不然 PR 代码能改写这一步的结果）
-const SECRET_ENV = /TOKEN|KEY|SECRET|PASSWORD|CREDENTIAL|^ANTHROPIC_|^ACTIONS_ID_TOKEN|^ACTIONS_RUNTIME|^GITHUB_OUTPUT$|^GITHUB_STEP_SUMMARY$|^GITHUB_ENV$|^GITHUB_PATH$/i;
+const SECRET_ENV = /TOKEN|KEY|SECRET|PASSWORD|CREDENTIAL|^ANTHROPIC_|^GCP_|^GOOGLE_|^GCLOUD_|^CLOUDSDK_|^VERTEX_|^ACTIONS_ID_TOKEN|^ACTIONS_RUNTIME|^GITHUB_OUTPUT$|^GITHUB_STEP_SUMMARY$|^GITHUB_ENV$|^GITHUB_PATH$/i;
 
 export function childEnv(env: Record<string, string | undefined>, tmpDir: string) {
   const out: Record<string, string | undefined> = { TMPDIR: tmpDir };
@@ -15,7 +15,7 @@ export function inside(dir: string, target: string) {
   return rel === "" || (!rel.startsWith("..") && !path.isAbsolute(rel));
 }
 
-const FORBIDDEN_READ = [/^\/proc(\/|$)/, /^\/sys(\/|$)/, /\/\.config\/gh(\/|$)/, /\/\.git-credentials$/, /\/\.env(\.[^/]*)?$/, /\/\.dev\.vars$/];
+const FORBIDDEN_READ = [/^\/proc(\/|$)/, /^\/sys(\/|$)/, /\/\.config\/gh(\/|$)/, /\/\.config\/gcloud(\/|$)/, /\/\.git-credentials$/, /\/\.env(\.[^/]*)?$/, /\/\.dev\.vars$/];
 
 // bash 能在仓库与产物目录里建符号链接（比如指向 /proc/self/environ），守卫一律按解开链接后的真实路径判
 export function realPath(target: string, depth = 0): string {

@@ -1,5 +1,5 @@
 name: Verify agent
-description: 用 pi 的 SDK 跑验证员 / 判定员（scripts/verify-agent.ts），模型走 Anthropic API（GitHub OIDC 联合认证）
+description: 用 pi 的 SDK 跑验证员 / 判定员（scripts/verify-agent.ts），模型走 Google Vertex AI（GitHub OIDC 工作负载身份联合与主备双账号自动降级）
 
 inputs:
   role:
@@ -12,26 +12,34 @@ inputs:
     default: ""
   prompt:
     required: true
-  anthropic-federation-rule-id:
+  gcp-project-id:
     required: true
-  anthropic-organization-id:
+  gcp-location:
+    default: global
+  gcp-wif-provider:
     required: true
-  anthropic-service-account-id:
+  gcp-service-account:
+    required: true
+  gcp-fallback-project-id:
     default: ""
-  anthropic-workspace-id:
+  gcp-fallback-location:
+    default: global
+  gcp-fallback-wif-provider:
+    default: ""
+  gcp-fallback-service-account:
     default: ""
   github-token:
     required: true
   default-branch:
     required: true
   model:
-    default: anthropic/claude-haiku-5-5
+    default: google-vertex/gemini-helium
   thinking:
     default: high
   timeout-min:
     default: "20"
   pi-version:
-    default: 1.4.0
+    default: 1.12.0
 
 outputs:
   structured_output:
@@ -48,18 +56,28 @@ runs:
           echo "::error::缺少 GitHub OIDC 请求凭据（ACTIONS_ID_TOKEN_REQUEST_*）：检查 job 是否开启 id-token: write，fork PR 不授予 OIDC 权限"
           exit 1
         fi
-        if [ -z "${ANTHROPIC_FEDERATION_RULE_ID:-}" ] || [ -z "${ANTHROPIC_ORGANIZATION_ID:-}" ]; then
-          echo "::error::缺少 Anthropic OIDC 联合认证配置（ANTHROPIC_FEDERATION_RULE_ID / ANTHROPIC_ORGANIZATION_ID 仓库变量）"
+        if [ -z "${GCP_PROJECT_ID:-}" ] || [ -z "${GCP_WIF_PROVIDER:-}" ] || [ -z "${GCP_SERVICE_ACCOUNT:-}" ]; then
+          echo "::error::缺少 Google Vertex AI WIF 主账号配置（GCP_PROJECT_ID / GCP_WIF_PROVIDER / GCP_SERVICE_ACCOUNT 仓库变量）"
           exit 1
         fi
+        if [ -n "${GCP_FALLBACK_PROJECT_ID:-}${GCP_FALLBACK_WIF_PROVIDER:-}${GCP_FALLBACK_SERVICE_ACCOUNT:-}" ]; then
+          if [ -z "${GCP_FALLBACK_PROJECT_ID:-}" ] || [ -z "${GCP_FALLBACK_WIF_PROVIDER:-}" ] || [ -z "${GCP_FALLBACK_SERVICE_ACCOUNT:-}" ]; then
+            echo "::error::Google Vertex AI WIF 备用账号配置不完整（需同时设置 GCP_FALLBACK_PROJECT_ID / GCP_FALLBACK_WIF_PROVIDER / GCP_FALLBACK_SERVICE_ACCOUNT）"
+            exit 1
+          fi
+        fi
       env:
-        ANTHROPIC_FEDERATION_RULE_ID: ${{ inputs.anthropic-federation-rule-id }}
-        ANTHROPIC_ORGANIZATION_ID: ${{ inputs.anthropic-organization-id }}
+        GCP_PROJECT_ID: ${{ inputs.gcp-project-id }}
+        GCP_WIF_PROVIDER: ${{ inputs.gcp-wif-provider }}
+        GCP_SERVICE_ACCOUNT: ${{ inputs.gcp-service-account }}
+        GCP_FALLBACK_PROJECT_ID: ${{ inputs.gcp-fallback-project-id }}
+        GCP_FALLBACK_WIF_PROVIDER: ${{ inputs.gcp-fallback-wif-provider }}
+        GCP_FALLBACK_SERVICE_ACCOUNT: ${{ inputs.gcp-fallback-service-account }}
     - shell: bash
       # 和下面的 verify-runner 一样：前面跑过 PR 的代码，可能预先放了假的 SDK 或 .npmrc，而 runner 在拿凭据的进程里 import 它
       run: |
         rm -rf "$RUNNER_TEMP/pi"
-        npm install --userconfig /dev/null --registry https://registry.npmjs.org/ --no-save --no-audit --no-fund --prefix "$RUNNER_TEMP/pi" "@earendil-works/pi-coding-agent@$PI_VERSION"
+        npm install --ignore-scripts --userconfig /dev/null --registry https://registry.npmjs.org/ --no-save --no-audit --no-fund --prefix "$RUNNER_TEMP/pi" "@earendil-works/pi-coding-agent@$PI_VERSION"
       env:
         PI_VERSION: ${{ inputs.pi-version }}
         ACTIONS_ID_TOKEN_REQUEST_URL: ""
@@ -111,10 +129,14 @@ runs:
         --role "$ROLE" --pr "$PR" --base "$BASE" ${OUT_DIR:+--out-dir "$OUT_DIR"}
         --prompt-file "$RUNNER_TEMP/verify-runner/prompt.txt"
         --oidc-request-file "$RUNNER_TEMP/verify-runner/oidc-request"
-        --federation-rule-id "$ANTHROPIC_FEDERATION_RULE_ID"
-        --organization-id "$ANTHROPIC_ORGANIZATION_ID"
-        ${ANTHROPIC_SERVICE_ACCOUNT_ID:+--service-account-id "$ANTHROPIC_SERVICE_ACCOUNT_ID"}
-        ${ANTHROPIC_WORKSPACE_ID:+--workspace-id "$ANTHROPIC_WORKSPACE_ID"}
+        --gcp-project-id "$GCP_PROJECT_ID"
+        --gcp-location "$GCP_LOCATION"
+        --gcp-wif-provider "$GCP_WIF_PROVIDER"
+        --gcp-service-account "$GCP_SERVICE_ACCOUNT"
+        ${GCP_FALLBACK_PROJECT_ID:+--gcp-fallback-project-id "$GCP_FALLBACK_PROJECT_ID"}
+        ${GCP_FALLBACK_PROJECT_ID:+--gcp-fallback-location "$GCP_FALLBACK_LOCATION"}
+        ${GCP_FALLBACK_WIF_PROVIDER:+--gcp-fallback-wif-provider "$GCP_FALLBACK_WIF_PROVIDER"}
+        ${GCP_FALLBACK_SERVICE_ACCOUNT:+--gcp-fallback-service-account "$GCP_FALLBACK_SERVICE_ACCOUNT"}
         --github-token-file "$RUNNER_TEMP/verify-runner/github-token"
         --model "$MODEL" --thinking "$THINKING" --timeout-min "$TIMEOUT_MIN"
         ${OUT_DIR:+--transcript "$OUT_DIR/work/agent-transcript.jsonl"}
@@ -127,10 +149,14 @@ runs:
         THINKING: ${{ inputs.thinking }}
         TIMEOUT_MIN: ${{ inputs.timeout-min }}
         PI_SDK_DIR: ${{ runner.temp }}/pi
-        ANTHROPIC_FEDERATION_RULE_ID: ${{ inputs.anthropic-federation-rule-id }}
-        ANTHROPIC_ORGANIZATION_ID: ${{ inputs.anthropic-organization-id }}
-        ANTHROPIC_SERVICE_ACCOUNT_ID: ${{ inputs.anthropic-service-account-id }}
-        ANTHROPIC_WORKSPACE_ID: ${{ inputs.anthropic-workspace-id }}
+        GCP_PROJECT_ID: ${{ inputs.gcp-project-id }}
+        GCP_LOCATION: ${{ inputs.gcp-location }}
+        GCP_WIF_PROVIDER: ${{ inputs.gcp-wif-provider }}
+        GCP_SERVICE_ACCOUNT: ${{ inputs.gcp-service-account }}
+        GCP_FALLBACK_PROJECT_ID: ${{ inputs.gcp-fallback-project-id }}
+        GCP_FALLBACK_LOCATION: ${{ inputs.gcp-fallback-location }}
+        GCP_FALLBACK_WIF_PROVIDER: ${{ inputs.gcp-fallback-wif-provider }}
+        GCP_FALLBACK_SERVICE_ACCOUNT: ${{ inputs.gcp-fallback-service-account }}
         ACTIONS_ID_TOKEN_REQUEST_URL: ""
         ACTIONS_ID_TOKEN_REQUEST_TOKEN: ""
     - if: always()
