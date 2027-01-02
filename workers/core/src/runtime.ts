@@ -11,6 +11,7 @@ export interface Env {
   LIVE_PUSH: DurableObjectNamespace<LivePushRoom>;
   STATE: DurableObjectNamespace<StateHub>;
   BEAT_SABER: DurableObjectNamespace<BeatSaberRoom>;
+  BEATSABER_PACKS?: R2Bucket;
   DEV_OVERRIDE_READER?: Service<DevOverrideReader>;
   HISTORY?: D1Database;
   LAG?: KVNamespace;

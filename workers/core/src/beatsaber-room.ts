@@ -2,6 +2,7 @@ import { DurableObject } from "cloudflare:workers";
 
 import { BeatSaberRoomController } from "./beatsaber-controller";
 import { BEATSABER_ROOM_ID, type SocketTag } from "./beatsaber-lifecycle";
+import { hasBeatSaberPack, serveRoomPackRequest } from "./beatsaber-packs";
 import { commitBeatSaberQuest, serveRoomCoverRequest } from "./beatsaber-quest";
 import type { Env } from "./runtime";
 
@@ -11,6 +12,7 @@ export class BeatSaberRoom extends DurableObject<Env> {
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
     this.ctx.setWebSocketAutoResponse(new WebSocketRequestResponsePair("ping", "pong"));
+    const packsBucket = this.env.BEATSABER_PACKS;
     this.controller = new BeatSaberRoomController({
       roomId: BEATSABER_ROOM_ID,
       runtime: {
@@ -26,6 +28,7 @@ export class BeatSaberRoom extends DurableObject<Env> {
         deleteAlarm: () => this.ctx.storage.deleteAlarm(),
       },
       commitQuest: (command) => commitBeatSaberQuest(this.env, this.ctx, command),
+      hasPack: packsBucket ? (hash, timeoutMs) => hasBeatSaberPack(packsBucket, hash, timeoutMs) : undefined,
     });
   }
 
@@ -33,6 +36,9 @@ export class BeatSaberRoom extends DurableObject<Env> {
     const url = new URL(request.url);
     if (url.pathname.startsWith("/cover/")) {
       return serveRoomCoverRequest(request, (token) => this.controller.getActiveCover(token));
+    }
+    if (url.pathname.startsWith("/pack/")) {
+      return serveRoomPackRequest(request, (token) => this.controller.getActivePack(token));
     }
 
     if (request.headers.get("Upgrade")?.trim().toLowerCase() !== "websocket") {

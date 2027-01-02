@@ -129,6 +129,7 @@ export class BeatSaberQuestSync {
     lifecycle.livePaused = false;
     lifecycle.reannounceAttempts = 0;
     lifecycle.reannounceDeadline = null;
+    lifecycle.activePack = null;
     lifecycle.pendingClear = {
       observedAt,
       attempts: 0,

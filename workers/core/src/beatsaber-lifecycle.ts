@@ -1,3 +1,4 @@
+import { BEATSABER_PACK_TOKEN_RE, parseBeatSaberPackHash } from "@shared/beatsaber-packs";
 import { BEATSABER_INGEST_INTERNAL_PATH, BEATSABER_LIVE_PATH } from "@shared/beatsaber-protocol";
 import { isAllowedOrigin, type OriginEnv } from "@shared/http-origins";
 import { object } from "@shared/json";
@@ -15,6 +16,7 @@ export const REANNOUNCE_SETTLE_MS = 3_000;
 export const MAX_REANNOUNCE_ATTEMPTS = 2;
 export const CLEAR_RETRY_BASE_MS = 2_000;
 export const CLEAR_RETRY_MAX_ATTEMPTS = 5;
+export const PACK_HEAD_TIMEOUT_MS = 1_500;
 export const MAX_VIEWERS = 200;
 
 export const LIFECYCLE_STORAGE_KEY = "quest-lifecycle";
@@ -30,6 +32,7 @@ export interface BeatSaberTimingOptions {
   maxReannounceAttempts?: number;
   clearRetryBaseMs?: number;
   clearRetryMaxAttempts?: number;
+  packHeadTimeoutMs?: number;
   maxViewers?: number;
 }
 
@@ -47,6 +50,7 @@ export function resolveTimingConfig(opts: BeatSaberTimingOptions): BeatSaberTimi
     maxReannounceAttempts: opts.maxReannounceAttempts ?? MAX_REANNOUNCE_ATTEMPTS,
     clearRetryBaseMs: opts.clearRetryBaseMs ?? CLEAR_RETRY_BASE_MS,
     clearRetryMaxAttempts: opts.clearRetryMaxAttempts ?? CLEAR_RETRY_MAX_ATTEMPTS,
+    packHeadTimeoutMs: opts.packHeadTimeoutMs ?? PACK_HEAD_TIMEOUT_MS,
     maxViewers: opts.maxViewers ?? MAX_VIEWERS,
   };
 }
@@ -96,6 +100,12 @@ export interface PendingQuestClear {
   nextRetryAt: number;
 }
 
+export interface ActiveSongPack {
+  sessionId: string;
+  hash: string;
+  token: string;
+}
+
 // 仅存极小生命周期元数据，严禁落盘原始动作帧、判定或谱面。
 export interface QuestLifecycleMeta {
   active: boolean;
@@ -113,6 +123,7 @@ export interface QuestLifecycleMeta {
   lastReannounceAt: number;
   reannounceDeadline: number | null;
   pendingClear: PendingQuestClear | null;
+  activePack: ActiveSongPack | null;
 }
 
 export function rejectBeatSaberWatchRequest(request: Request, env: OriginEnv): Response | null {
@@ -155,7 +166,37 @@ export function defaultLifecycle(): QuestLifecycleMeta {
     lastReannounceAt: 0,
     reannounceDeadline: null,
     pendingClear: null,
+    activePack: null,
   };
+}
+
+export function clearEvictedLevelMeta(lifecycle: QuestLifecycleMeta): void {
+  lifecycle.liveSessionId = null;
+  lifecycle.livePaused = false;
+  lifecycle.reannounceAttempts = 0;
+  lifecycle.reannounceDeadline = null;
+  lifecycle.lastDetails = null;
+  lifecycle.lastState = null;
+  lifecycle.lastLargeImageUrl = null;
+  lifecycle.activePack = null;
+}
+
+export function cloneLifecycleForStorage(lifecycle: QuestLifecycleMeta): QuestLifecycleMeta {
+  return {
+    ...lifecycle,
+    pendingClear: lifecycle.pendingClear ? { ...lifecycle.pendingClear } : null,
+    activePack: lifecycle.activePack ? { ...lifecycle.activePack } : null,
+  };
+}
+
+function parseActivePack(raw: unknown): ActiveSongPack | null {
+  const row = object(raw);
+  if (!row) return null;
+  if (typeof row.sessionId !== "string" || !row.sessionId) return null;
+  const hash = typeof row.hash === "string" ? parseBeatSaberPackHash(row.hash) : null;
+  if (!hash) return null;
+  if (typeof row.token !== "string" || !BEATSABER_PACK_TOKEN_RE.test(row.token)) return null;
+  return { sessionId: row.sessionId, hash, token: row.token };
 }
 
 function parsePendingClear(raw: unknown): PendingQuestClear | null {
@@ -197,6 +238,7 @@ export function parseLifecycle(raw: unknown): QuestLifecycleMeta {
     lastReannounceAt: num(row.lastReannounceAt) ?? 0,
     reannounceDeadline: num(row.reannounceDeadline),
     pendingClear: parsePendingClear(row.pendingClear),
+    activePack: parseActivePack(row.activePack),
   };
 }
 
