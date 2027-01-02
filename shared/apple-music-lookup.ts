@@ -11,8 +11,14 @@ export type CatalogSong = {
     url?: string;
     artwork?: { url?: string };
     hasLyrics?: boolean;
+    extendedAssetUrls?: { enhancedHls?: string };
   };
 };
+
+export function extractEnhancedHls(song: CatalogSong | null | undefined): string | null {
+  const raw = song?.attributes?.extendedAssetUrls?.enhancedHls;
+  return typeof raw === "string" && raw.trim() ? raw.trim() : null;
+}
 
 export function normalizeForMatch(value: string | null | undefined) {
   return (value ?? "")

@@ -23,6 +23,9 @@ export type NowListeningCandidate = {
   upcomingSongIds: string[];
   hasLyrics: boolean;
   motion: TrackMotion | null;
+  enhancedHls?: string | null;
+  storefront?: string | null;
+  upcomingEnhancedHls?: Record<string, string>;
 };
 
 function isPausedFresh(music: LocalNowPlaying, now: number) {
@@ -38,6 +41,9 @@ function alternateOf(candidate: NowListeningCandidate): NowListeningAlternate {
     upcomingSongIds: candidate.upcomingSongIds,
     hasLyrics: candidate.hasLyrics,
     motion: candidate.motion,
+    ...(candidate.enhancedHls ? { enhancedHls: candidate.enhancedHls } : {}),
+    ...(candidate.storefront ? { storefront: candidate.storefront } : {}),
+    ...(candidate.upcomingEnhancedHls ? { upcomingEnhancedHls: candidate.upcomingEnhancedHls } : {}),
   };
 }
 
@@ -82,6 +88,9 @@ export function pickNowListening(
     upcomingSongIds: chosen?.upcomingSongIds ?? [],
     hasLyrics: chosen?.hasLyrics ?? false,
     motion: chosen?.motion ?? null,
+    ...(chosen?.enhancedHls ? { enhancedHls: chosen.enhancedHls } : {}),
+    ...(chosen?.storefront ? { storefront: chosen.storefront } : {}),
+    ...(chosen?.upcomingEnhancedHls ? { upcomingEnhancedHls: chosen.upcomingEnhancedHls } : {}),
     expiresInMs:
       chosen?.music.state === "paused"
         ? Math.max(0, MUSIC_PAUSE_GRACE_MS - (now - chosen.music.observedAt))

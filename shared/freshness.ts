@@ -154,8 +154,12 @@ export function liveChargingFeed<T extends ChargingFeed>(feed: T, clockStale: bo
 export function liveNowListening(payload: NowListeningPayload, macOffline: boolean): NowListeningPayload {
   if (!macOffline || payload.music?.source !== "apple-music") return payload;
   const next = payload.alternate;
+  const rest = { ...payload };
+  delete rest.enhancedHls;
+  delete rest.storefront;
+  delete rest.upcomingEnhancedHls;
   return {
-    ...payload,
+    ...rest,
     music: next?.music ?? null,
     idle: !next,
     id: next?.id ?? null,
@@ -164,6 +168,9 @@ export function liveNowListening(payload: NowListeningPayload, macOffline: boole
     upcomingSongIds: next?.upcomingSongIds ?? [],
     hasLyrics: next?.hasLyrics ?? false,
     motion: next?.motion ?? null,
+    ...(next?.enhancedHls ? { enhancedHls: next.enhancedHls } : {}),
+    ...(next?.storefront ? { storefront: next.storefront } : {}),
+    ...(next?.upcomingEnhancedHls ? { upcomingEnhancedHls: next.upcomingEnhancedHls } : {}),
     expiresInMs: null,
     alternate: null,
   };

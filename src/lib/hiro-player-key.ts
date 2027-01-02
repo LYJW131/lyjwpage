@@ -89,6 +89,17 @@ export class HiroKeyClient {
     this.inflight.clear();
   }
 
+  seedKey(uri: string, raw: Record<string, unknown>): KeyIV | null {
+    try {
+      const parsed = parseTemplate(raw);
+      const kv: KeyIV = { key: parsed.key, iv: parsed.iv };
+      this.store(uri, kv);
+      return kv;
+    } catch {
+      return null;
+    }
+  }
+
   async getKey(
     adamId: string,
     uri: string,

@@ -17,10 +17,12 @@ import {
   STREAM_QUALITY_PRIORITY,
 } from "@/lib/hiro-player-quality";
 import {
+  getSeededPrefetchKey,
   PLAYBACK_STATE,
   PLAYER_KEY_ENDPOINT,
   type AudioQualityInfo,
   type PlayerTrack,
+  type PrefetchKeySeed,
 } from "@/lib/web-player";
 
 const BUFFER_AHEAD_SEC = 28;
@@ -319,9 +321,19 @@ export class HiroPlayerEngine {
     this.audio.loop = enabled;
   }
 
-  // 打开弹窗时静默预热全站共用的开场 PREFETCH_KEY（adamId=0），避免首播冷启动等待密钥。
+  seedPrefetchKey(seed: PrefetchKeySeed | null | undefined): boolean {
+    if (!seed || seed.uri !== PREFETCH_KEY) return false;
+    const kv = this.keyClient.seedKey(PREFETCH_KEY, seed as Record<string, unknown>);
+    if (!kv) return false;
+    this.sharedPrefetchKey = kv;
+    return true;
+  }
+
+  // 打开弹窗时静默预热全站共用的开场 PREFETCH_KEY（adamId=0），目录响应已顺带种子时零网络请求。
   warmUp(storefront?: string): void {
     if (this.disposed) return;
+    if (!this.sharedPrefetchKey) this.seedPrefetchKey(getSeededPrefetchKey());
+    if (this.sharedPrefetchKey) return;
     void this.ensureSharedPrefetchKey(storefront).catch(() => undefined);
   }
 
@@ -421,6 +433,9 @@ export class HiroPlayerEngine {
   }
 
   private ensureSharedPrefetchKey(storefront?: string, forceRefresh = false): Promise<KeyIV> {
+    if (!forceRefresh && !this.sharedPrefetchKey) {
+      this.seedPrefetchKey(getSeededPrefetchKey());
+    }
     if (!forceRefresh && this.sharedPrefetchKey) {
       return Promise.resolve(this.sharedPrefetchKey);
     }

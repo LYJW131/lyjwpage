@@ -15,6 +15,7 @@ import {
   fetchCatalogSongs,
   fetchCatalogTracks,
   getCachedPlaylist,
+  getSeededPrefetchKey,
   isPlayableItem,
   parsePlayableSource,
   PLAYBACK_STATE,
@@ -40,6 +41,9 @@ export type SyncSource = {
   track: LocalNowPlaying | null;
   songId: string | null;
   upcomingSongIds?: string[];
+  enhancedHls?: string | null;
+  storefront?: string | null;
+  upcomingEnhancedHls?: Record<string, string>;
 };
 
 export type TimeListener = (positionMs: number, durationMs: number) => void;
@@ -127,6 +131,9 @@ function sameSyncItem(a: ListeningItem | null, b: ListeningItem): boolean {
 
 function fallbackTrackForSync(songId: string, source: SyncSource): PlayerTrack {
   const isCurrent = source.songId === songId;
+  const enhancedHls = isCurrent
+    ? (source.enhancedHls ?? null)
+    : (source.upcomingEnhancedHls?.[songId] ?? null);
   return {
     id: songId,
     name: isCurrent && source.track?.title ? source.track.title : `Track ${songId}`,
@@ -136,7 +143,8 @@ function fallbackTrackForSync(songId: string, source: SyncSource): PlayerTrack {
     artworkUrl: isCurrent ? (source.track?.artworkUrl ?? null) : null,
     url: `https://music.apple.com/song/${encodeURIComponent(songId)}`,
     hasLyrics: true,
-    storefront: "cn",
+    storefront: (isCurrent ? source.storefront ?? source.track?.storefront : source.storefront) || "cn",
+    enhancedHls,
   };
 }
 
@@ -386,6 +394,9 @@ export function useWebPlayerState(): WebPlayer {
         track: next.track ?? null,
         songId: next.songId ?? null,
         upcomingSongIds: normalizeSyncUpcomingSongIds(next.upcomingSongIds),
+        enhancedHls: next.enhancedHls ?? null,
+        storefront: next.storefront ?? null,
+        upcomingEnhancedHls: next.upcomingEnhancedHls,
       };
       syncSourceRef.current = normalized;
       syncRevisionRef.current += 1;
@@ -409,10 +420,14 @@ export function useWebPlayerState(): WebPlayer {
   const resolveTracksByIds = useCallback(
     async (songIds: readonly string[], source: SyncSource): Promise<PlayerTrack[]> => {
       const cache = trackMetaCacheRef.current;
+      // 实时状态已随采集补全带回当前曲目 enhancedHls 时直接入缓存，跳过一轮 /api/catalog 往返。
+      if (source.songId && source.enhancedHls && !cache.has(source.songId)) {
+        cache.set(source.songId, fallbackTrackForSync(source.songId, source));
+      }
       const missing = Array.from(new Set(songIds.filter((id) => !cache.has(id))));
       if (missing.length > 0) {
         try {
-          const fetched = await fetchCatalogSongs(missing);
+          const fetched = await fetchCatalogSongs(missing, source.storefront ?? undefined);
           indexResolvedTracks(cache, fetched);
         } catch {
           // 目录查询失败不阻断一起听，回退到广播元数据占位。
@@ -482,24 +497,26 @@ export function useWebPlayerState(): WebPlayer {
       openRef.current = true;
       setError(null);
       const source = parsePlayableSource(targetItem);
-      const warmEngine = PLAYER_KEY_ENDPOINT
-        ? ensureEngine()
-            .then((engine) => {
-              engine.warmUp(source?.storefront);
-              return engine;
-            })
-            .catch(() => null)
-        : Promise.resolve(null);
-
       const isCurrentActive = activeRef.current && activeItemRef.current?.id === targetItem.id;
       const cached = getCachedPlaylist(targetItem.id);
       const playable = isPlayableItem(targetItem);
 
-      const preloadLeadTrack = (tracks: PlayerTrack[]) => {
+      const loadEngine = PLAYER_KEY_ENDPOINT
+        ? ensureEngine().catch(() => null)
+        : Promise.resolve(null);
+
+      const warmAndPreloadLeadTrack = (tracks: PlayerTrack[]) => {
         const first = tracks[0];
-        if (!first || (activeRef.current && activeItemRef.current?.id === targetItem.id)) return;
-        void warmEngine.then((engine) => {
-          if (engine && itemRef.current?.id === targetItem.id) {
+        void loadEngine.then((engine) => {
+          if (!engine) return;
+          // 优先使用 /api/catalog 顺带返回的共用 PREFETCH_KEY，避免多打一趟 /api/player/key?adamId=0。
+          engine.seedPrefetchKey(getSeededPrefetchKey());
+          engine.warmUp(source?.storefront);
+          if (
+            first &&
+            itemRef.current?.id === targetItem.id &&
+            !(activeRef.current && activeItemRef.current?.id === targetItem.id)
+          ) {
             void engine.preload(first);
           }
         });
@@ -511,7 +528,7 @@ export function useWebPlayerState(): WebPlayer {
           isCurrentActive ? (activeQueueRef.current[activeIndexRef.current] ?? cached[0] ?? null) : null,
         );
         setStatus("ready");
-        preloadLeadTrack(cached);
+        warmAndPreloadLeadTrack(cached);
         return;
       }
 
@@ -530,7 +547,7 @@ export function useWebPlayerState(): WebPlayer {
             activeNow ? (activeQueueRef.current[activeIndexRef.current] ?? tracks[0] ?? null) : null,
           );
           setStatus("ready");
-          preloadLeadTrack(tracks);
+          warmAndPreloadLeadTrack(tracks);
         } catch (err) {
           if (itemRef.current?.id === targetItem.id) {
             setError(describe(err));

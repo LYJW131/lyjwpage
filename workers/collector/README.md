@@ -99,20 +99,20 @@ cron 每分钟响一次，按登记表（`src/registry.ts`）挑出该跑的任�
   所以缓存里的响应不带 CORS 头。
 - **`/api/player/key`**：Web 播放器到 `hiro-manager` 的只读密钥代理（`src/player-proxy.ts#proxyPlayerKey`），
   由默认 `fetch` 直接回、不进缓存，规则见下文「Web 播放器代理」。
-- **写入时补全**：`Collector.enrichTrack(music, upcomingTracks)` 查当前曲目与队列里接下来几首（`shared/playing-queue.ts#PRELOAD_AHEAD`）的目录、当前曲目的动态封面，每段各自限时
-  （`shared/track-enrichment.ts` 的 `WRITE_BUDGET`），目录与队列并行、动态封面排在目录之后；播放器上报（`source` 为 `mac` / `omarchy`，即 Ringo）带纯数字目录 `trackId` 时优先按 ID 直查（`shared/apple-music.ts#lookupTrack`，先查 `storefront` 再试 `APPLE_MUSIC_STOREFRONT`，资料库私有 ID 如 `i.xxx` 或查不到时退回搜索）；某段失败或超时只丢那一段、
+- **写入时补全**：`Collector.enrichTrack(music, upcomingTracks)` 查当前曲目与队列里接下来几首（`shared/playing-queue.ts#PRELOAD_AHEAD`）的目录（附带 `extend=extendedAssetUrls` 一次取回 `enhancedHls` 供「一起听」直播）、当前曲目的动态封面，每段各自限时
+  （`shared/track-enrichment.ts` 的 `WRITE_BUDGET`），目录与队列并行、动态封面排在目录之后，并将解析出的曲目 ID 异步写入首页可播白名单；播放器上报（`source` 为 `mac` / `omarchy`，即 Ringo）带纯数字目录 `trackId` 时优先按 ID 直查（`shared/apple-music.ts#lookupTrack`，先查 `storefront` 再试 `APPLE_MUSIC_STOREFRONT`，资料库私有 ID 如 `i.xxx` 或查不到时退回搜索）；某段失败或超时只丢那一段、
   打一条带阶段与曲目的 `[enrichment]` warn，记为未知，不抛错。`Collector.followUpTrack(followUp)` 立即返回，
-  在 `waitUntil` 里预热歌词，写入时有段没查出的在新的请求状态里按 `RETRY_BUDGET` 整份重查一次（`shared/track-enrichment.ts#followUpEnrichment`），
+  在 `waitUntil` 里预热歌词并同步补全后的白名单曲目 ID，写入时有段没查出的在新的请求状态里按 `RETRY_BUDGET` 整份重查一次（`shared/track-enrichment.ts#followUpEnrichment`），
   查到更多就经 `CORE.commitEnrichmentPatch` 补写（按块合并，见 `shared/track-enrichment.ts#mergeEnrichment`）。
-- Apple 的结果缓存在 `APPLE_CACHE` KV（`shared/apple-cache.ts`）：键以 `STORAGE_PREFIX` 开头，查询按 `APPLE_MUSIC_STOREFRONT` 的店面。
+- Apple 的结果缓存在 `APPLE_CACHE` KV（`shared/apple-cache.ts`）：键以 `STORAGE_PREFIX` 开头，查询按 `APPLE_MUSIC_STOREFRONT` 的店面；`apple-recent` 采集完成时会顺手预热最近播放 10 条的公开目录缓存并更新 48 小时滚动曲目白名单（`src/player-allowlist.ts`）。
 
 ### Web 播放器代理（hiro-manager）
 
-网页播放器基于 `amcore-hiro-ts` 在浏览器本地解密播放，访客无需自带 Apple Music 订阅。曲目流清单直接来自 `/api/catalog` 返回的 `enhancedHls`，本 Worker 只代理 `/api/player/key` 轻量密钥接口，音频媒体段由浏览器直接从 Apple CDN 拉取。
+网页播放器基于 `amcore-hiro-ts` 在浏览器本地解密播放，访客无需自带 Apple Music 订阅。曲目流清单由采集补全与 `/api/catalog` 返回的 `enhancedHls` 提供（`/api/catalog` 响应同时经 `HIRO_MANAGER` 附带共用开场 `PREFETCH_KEY` 省去前端一次预热往返），本 Worker 只代理 `/api/player/key` 轻量密钥接口，音频媒体段由浏览器直接从 Apple CDN 拉取。
 
-- **最小暴露面与参数校验**：只接受 `GET /api/player/key`（`shared/apple-music-paths.ts#PLAYER_KEY_PATH`，`src/player-proxy.ts#buildKeyUpstreamPath`），逐项过滤查询参数；拒绝视频密钥（`kind=mv`）、强制 `format=aes128cbc`，其余路径（`/status`、`/m3u8`、`/classic` 与所有管理/写接口）均不可达。
-- **来源限制与缓存**：请求必须通过 `ALLOWED_ORIGINS` 白名单校验（`shared/http-origins.ts#isAllowedOrigin`），带 `Origin` 看它，同源 `GET` 按请求自身源校验；未通过一律回 403。成功响应允许浏览器私有短期缓存（`private, max-age=300`，不进共享边缘缓存），失败响应带 `Cache-Control: no-store`。
-- **上游通路与限流**：生产经同账号 Cloudflare Service Binding `HIRO_MANAGER`（指向 `hiro-manager` 的具名内部入口 `LyjwpageInternal`，无公网出站、无静态 API Key），透传访客真实 IP（`X-Hiro-Client-IP`）由 `hiro-manager` 执行单 IP 回源并发上限与全局池保护（无单日限、429 不自动封禁）；站点网关另对 `/api/player/key` 施加独立按 IP 低 TPS 限流（`wrangler.jsonc` 的 `PLAYER_KEY_BURST_LIMIT` / `PLAYER_KEY_MINUTE_LIMIT`）。本地开发未挂 Service Binding 时仅接受回环地址 `HIRO_MANAGER_URL`（`127.0.0.1` / `localhost`）直连只读 wrapper，非回环地址直接回 503。
+- **最小暴露面与白名单校验**：只接受 `GET /api/player/key`（`shared/apple-music-paths.ts#PLAYER_KEY_PATH`，`src/player-proxy.ts#buildKeyUpstreamPath`），逐项过滤查询参数；拒绝视频密钥（`kind=mv`）、强制 `format=aes128cbc`，并校验 `adamId` 为共用开场密钥（`0`）或位于首页 48 小时滚动白名单（`src/player-allowlist.ts#isPlayableTrackAllowed`），其余任意曲库 ID 直接回 403；其余路径（`/status`、`/m3u8`、`/classic` 与所有管理/写接口）均不可达。
+- **来源限制与缓存**：请求必须通过 `ALLOWED_ORIGINS` 白名单校验（`shared/http-origins.ts#isAllowedOrigin`），带 `Origin` 看它，同源 `GET` 按请求自身源校验；未通过一律回 403。本 Worker 不自建 Key 缓存，直接复用同机房 `hiro-manager` 的 L1/L2 缓存；成功响应允许浏览器私有短期缓存（`private, max-age=300`），失败响应带 `Cache-Control: no-store`。
+- **上游通路与限流**：生产经同账号 Cloudflare Service Binding `HIRO_MANAGER`（指向 `hiro-manager` 的具名内部入口 `LyjwpageInternal`，无公网出站、无静态 API Key），透传访客真实 IP（`X-Hiro-Client-IP`）由 `hiro-manager` 执行单 IP 回源并发上限与全局池保护（无单日限、429 不自动封禁）；站点网关另对 `/api/player/key` 施加独立按 IP 限流（`wrangler.jsonc` 的 `PLAYER_KEY_BURST_LIMIT` / `PLAYER_KEY_MINUTE_LIMIT`）。本地开发未挂 Service Binding 时仅接受回环地址 `HIRO_MANAGER_URL`（`127.0.0.1` / `localhost`）直连只读 wrapper，非回环地址直接回 503。
 - **歌词兜底**：当凭据 KV 缺少 Mac 上报的 user token、被拒或查询非默认店面跨区歌词时，`/api/lyrics` 会经 `src/player-proxy.ts#fetchWrapperLyrics` 走同一条 `HIRO_MANAGER` 内部入口向 `hiro-manager` 的 `/lyrics` 兜底取词。
 
 ## COLLECTOR_KV 的键

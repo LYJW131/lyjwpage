@@ -1,6 +1,7 @@
 import { readAppleMusicCredentials } from "@shared/apple-music-auth";
 import {
   catalogSearchTerms,
+  extractEnhancedHls,
   normalizeForMatch,
   pickCatalogHit,
   type CatalogSong,
@@ -96,6 +97,8 @@ export type TrackLookup = {
   id: string | null;
   songId: string | null;
   hasLyrics: boolean;
+  enhancedHls?: string | null;
+  storefront?: string;
 };
 
 // 专辑名必须进 key：同名同艺人但不同专辑是完全不同的链接
@@ -112,11 +115,11 @@ export function trackLookupCacheKey(track: { title: string | null; artist: strin
   const fitted = new TextEncoder().encode(identity).length <= TRACK_LOOKUP_IDENTITY_MAX_BYTES
     ? identity
     : `sha256=${createHash("sha256").update(identity).digest("hex")}`;
-  return "apple-music:track-lookup:v11:" + fitted;
+  return "apple-music:track-lookup:v12:" + fitted;
 }
 
 export function trackIdLookupCacheKey(songId: string, storefront = appleStorefront()): string {
-  return `apple-music:track-id-lookup:v1:${storefront.toLowerCase()}:${songId}`;
+  return `apple-music:track-id-lookup:v2:${storefront.toLowerCase()}:${songId}`;
 }
 
 type TrackIdentity = { title: string | null; artist: string | null; album: string | null };
@@ -154,9 +157,9 @@ function idLookupStorefronts(hinted: string | null | undefined): string[] {
 async function lookupTrackById(songId: string, storefront: string): Promise<TrackLookup> {
   return cached<TrackLookup>(trackIdLookupCacheKey(songId, storefront), trackLookupTtlMs, async () => {
     const webToken = await getWebToken();
-    // ids= 在该店面不存在或已下架时回 200 空列表（单曲路径会回 404），relate=albums 一次带回专辑 ID。
+    // ids= 在该店面不存在或已下架时回 200 空列表（单曲路径会回 404），relate=albums 一次带回专辑 ID，extend=extendedAssetUrls 同请求带回 M3U8。
     const json = await appleFetchCatalog<{ data?: CatalogSong[] }>(
-      `${AMP_API_ORIGIN}/v1/catalog/${storefront}/songs?ids=${songId}&relate=albums`,
+      `${AMP_API_ORIGIN}/v1/catalog/${storefront}/songs?ids=${songId}&relate=albums&extend=extendedAssetUrls`,
       webToken,
     );
     const hit = json?.data?.[0];
@@ -164,12 +167,14 @@ async function lookupTrackById(songId: string, storefront: string): Promise<Trac
     const albumId =
       hit?.relationships?.albums?.data?.[0]?.id ??
       (link ? parseAppleMusicUrl(link)?.albumId ?? null : null);
+    const enhancedHls = extractEnhancedHls(hit);
     return {
       link,
       artwork: hit?.attributes?.artwork?.url ?? null,
       id: albumId,
       songId: hit?.id ?? null,
       hasLyrics: hit?.attributes?.hasLyrics === true,
+      ...(enhancedHls ? { enhancedHls, storefront } : {}),
     };
   });
 }
@@ -195,7 +200,7 @@ export async function lookupTrack(track: TrackLookupInput): Promise<TrackLookup>
     for (const term of terms) {
       const url =
         `${AMP_API_ORIGIN}/v1/catalog/${storefront}/search` +
-        `?term=${encodeURIComponent(term)}&types=songs&limit=${SEARCH_LIMIT}&relate=albums`;
+        `?term=${encodeURIComponent(term)}&types=songs&limit=${SEARCH_LIMIT}&relate=albums&extend=extendedAssetUrls`;
       const json = await appleFetchCatalog<{
         results?: { songs?: { data?: CatalogSong[] } };
       }>(url, webToken);
@@ -208,12 +213,15 @@ export async function lookupTrack(track: TrackLookupInput): Promise<TrackLookup>
     }
 
     let albumId = hit?.relationships?.albums?.data?.[0]?.id ?? null;
+    let enhancedHls = extractEnhancedHls(hit);
     if (hit?.id && !albumId) {
       const detail = await appleFetchCatalog<{ data?: CatalogSong[] }>(
-        `${AMP_API_ORIGIN}/v1/catalog/${storefront}/songs/${hit.id}?relate=albums`,
+        `${AMP_API_ORIGIN}/v1/catalog/${storefront}/songs/${hit.id}?relate=albums&extend=extendedAssetUrls`,
         webToken,
       );
-      albumId = detail?.data?.[0]?.relationships?.albums?.data?.[0]?.id ?? null;
+      const song = detail?.data?.[0];
+      albumId = song?.relationships?.albums?.data?.[0]?.id ?? null;
+      if (!enhancedHls) enhancedHls = extractEnhancedHls(song);
     }
 
     // link 存空串而不是 null：cached 用 undefined 判未命中，空串才能把
@@ -224,6 +232,7 @@ export async function lookupTrack(track: TrackLookupInput): Promise<TrackLookup>
       id: albumId,
       songId: hit?.id ?? null,
       hasLyrics: hit?.attributes?.hasLyrics === true,
+      ...(enhancedHls ? { enhancedHls, storefront } : {}),
     };
   });
   return exact.link ? exact : { ...exact, link: trackLookupFallback(track).link };

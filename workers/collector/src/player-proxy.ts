@@ -1,7 +1,9 @@
+import type { PrefetchKeyPayload } from "@shared/apple-music-auth";
 import { isAllowedOrigin, jsonResponse } from "@shared/http-origins";
 import { object } from "@shared/json";
 
 import type { Env } from "./env";
+import { isPlayableTrackAllowed } from "./player-allowlist";
 
 const UPSTREAM_TIMEOUT_MS = 15_000;
 const ADAM_ID_RE = /^\d{1,20}$/;
@@ -9,6 +11,7 @@ const KEY_ADAM_ID_RE = /^(?:0|\d{1,20})$/;
 const REGION_RE = /^[a-z]{2,3}$/i;
 const MAX_KEY_URI_LEN = 512;
 const INTERNAL_ORIGIN = "https://hiro-manager.internal";
+export const PREFETCH_KEY_URI = "skd://itunes.apple.com/P000000000/s1/e1";
 
 function isLoopbackHost(hostname: string): boolean {
   const host = hostname.toLowerCase();
@@ -39,7 +42,7 @@ function normalizedRegion(raw: string | null): string | null {
 
 export function buildKeyUpstreamPath(
   searchParams: URLSearchParams,
-): { ok: true; path: string } | { ok: false; status: number; msg: string } {
+): { ok: true; adamId: string; path: string } | { ok: false; status: number; msg: string } {
   const adamId = searchParams.get("adamId")?.trim() ?? "";
   const uri = searchParams.get("uri")?.trim() ?? "";
   const kind = searchParams.get("kind")?.trim().toLowerCase() ?? "";
@@ -51,7 +54,7 @@ export function buildKeyUpstreamPath(
   const params = new URLSearchParams({ adamId, uri, format: "aes128cbc" });
   const region = normalizedRegion(searchParams.get("region"));
   if (region) params.set("region", region);
-  return { ok: true, path: `/key?${params.toString()}` };
+  return { ok: true, adamId, path: `/key?${params.toString()}` };
 }
 
 function upstreamHeaders(clientIp?: string): HeadersInit {
@@ -105,6 +108,13 @@ export async function proxyPlayerKey(
     return jsonResponse({ code: built.status, msg: built.msg }, { status: built.status, headers: cors });
   }
 
+  const allowed = await isPlayableTrackAllowed(env.APPLE_CACHE, built.adamId, {
+    prefix: env.STORAGE_PREFIX,
+  });
+  if (!allowed) {
+    return jsonResponse({ code: 403, msg: "Track not available on this site" }, { status: 403, headers: cors });
+  }
+
   const clientIp = request.headers.get("CF-Connecting-IP")?.trim() || undefined;
   let upstream: Response | null;
   try {
@@ -131,6 +141,29 @@ export async function proxyPlayerKey(
     status: upstream.status,
     headers,
   });
+}
+
+export async function fetchPrefetchKey(
+  env: Pick<Env, "HIRO_MANAGER" | "HIRO_MANAGER_URL">,
+): Promise<PrefetchKeyPayload | null> {
+  const params = new URLSearchParams({
+    adamId: "0",
+    uri: PREFETCH_KEY_URI,
+    format: "aes128cbc",
+  });
+  try {
+    const response = await fetchHiroInternal(env, `/key?${params.toString()}`);
+    if (!response || !response.ok) return null;
+    const payload = object(await response.json().catch(() => null));
+    if (!payload || payload.code !== 0) return null;
+    const data = object(payload.data);
+    const key = typeof data?.key === "string" ? data.key.trim() : "";
+    const iv = typeof data?.iv === "string" ? data.iv.trim() : "";
+    if (!key || !iv) return null;
+    return { uri: PREFETCH_KEY_URI, arch: "aes128cbc", key, iv };
+  } catch {
+    return null;
+  }
 }
 
 export async function fetchWrapperLyrics(
