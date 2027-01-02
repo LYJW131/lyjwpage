@@ -1,35 +1,5 @@
-export type MountSceneOptions = {
-  socketUrl: string;
-  onError: (message: string) => void;
-};
-
-export type SceneModule = {
-  mountScene: (host: HTMLElement, options: MountSceneOptions) => () => void;
-};
-
-let cachedScenePromise: Promise<SceneModule> | null = null;
-
-export function preloadSceneModule(): Promise<SceneModule> {
-  if (!cachedScenePromise) {
-    cachedScenePromise = import("./scene").then(
-      (mod) => {
-        if (typeof mod?.mountScene !== "function") {
-          cachedScenePromise = null;
-          throw new Error("The 3D live viewer module is missing its mount entry.");
-        }
-        return mod as SceneModule;
-      },
-      (error: unknown) => {
-        cachedScenePromise = null;
-        throw error;
-      },
-    );
-  }
-  return cachedScenePromise;
-}
-
-export function resetSceneModuleCache(): void {
-  cachedScenePromise = null;
+export function loadSceneModule() {
+  return import("./scene");
 }
 
 export function checkWebGlSupport(): string | null {

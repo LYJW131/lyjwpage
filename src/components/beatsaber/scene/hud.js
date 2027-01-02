@@ -177,7 +177,7 @@ export class LiveHud {
     this.finalScore = null;
     this.nextSpeed = -Infinity;
     this.nextPlot = -Infinity;
-    this.cover(null);
+    this.track(null);
     this.render(0, 0, 0, null);
   }
 
@@ -204,7 +204,7 @@ export class LiveHud {
 
   track(song) {
     const n = this.nodes;
-    const title = song?.songName || 'Unknown Track';
+    const title = song ? song.songName || 'Unknown Track' : 'Beat Saber Live';
     const artist = song?.artist || '';
     const mapper = song?.mapper || '';
     const bpm = song?.bpm;
@@ -222,7 +222,10 @@ export class LiveHud {
         .map((v) => '\u2009 \u00b7 \u2009' + v)
         .join(''),
     );
-    if (n['map-info']) n['map-info'].title = n['map-info'].textContent || '';
+    if (n['map-info']) {
+      n['map-info'].title = n['map-info'].textContent || '';
+      n['map-info'].hidden = !song;
+    }
     text(n.duration, song?.durationSec ? ' / ' + clock(song.durationSec) : '');
     this.cover(song?.cover ?? null);
   }

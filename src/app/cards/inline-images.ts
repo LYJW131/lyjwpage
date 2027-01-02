@@ -1,5 +1,6 @@
 import { IMAGE_PROXY_PATH, imageWidthBucket } from "@/lib/image-proxy";
 import { playstationImage } from "@/lib/playstation-image";
+import { questCoverCandidates } from "@/lib/quest-now-display";
 import { stripScripts } from "@/lib/strip-scripts";
 import type { SiteServices } from "@/server/site-context";
 import type { StatusResponse } from "@shared/types";
@@ -19,7 +20,11 @@ function originalSource(src: string, width: number): [string, number] {
 export async function inlineQuestCover(site: SiteServices, quest: StatusResponse<QuestNow>): Promise<StatusResponse<QuestNow>> {
   const playing = quest.ok ? quest.data.playing : null;
   if (!quest.ok || !playing?.largeImageUrl) return quest;
-  const cover = await site.asset(playing.largeImageUrl);
+  let cover: string | null = null;
+  for (const src of questCoverCandidates(playing.largeImageUrl)) {
+    cover = await site.asset(src);
+    if (cover) break;
+  }
   return { ...quest, data: { ...quest.data, playing: { ...playing, largeImageUrl: cover } } };
 }
 

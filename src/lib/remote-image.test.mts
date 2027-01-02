@@ -123,6 +123,17 @@ test("Quest 卡片封面内联：直取 Oculus 图床并保留失败回退，不
   };
 
   const oculusUrl = "https://www.oculus.com/rich_presence/image/2448060205267927/";
+  const songUrl = "/api/beatsaber/cover/89abcdef0123456789abcdef01234567";
+  const songSite = makeSite(async () => "data:image/jpeg;base64,AA==");
+  const song = await inlineQuestCover(songSite.site, questOf(songUrl));
+  assert.deepEqual(songSite.calls, [songUrl]);
+  assert.equal(song.ok && song.data.playing?.largeImageUrl, "data:image/jpeg;base64,AA==");
+
+  const expiredSite = makeSite(async (src) => src === oculusUrl ? "data:image/webp;base64,AA==" : null);
+  const expired = await inlineQuestCover(expiredSite.site, questOf(songUrl));
+  assert.deepEqual(expiredSite.calls, [songUrl, oculusUrl]);
+  assert.equal(expired.ok && expired.data.playing?.largeImageUrl, "data:image/webp;base64,AA==");
+
   const okSite = makeSite(async () => "data:image/webp;base64,AA==");
   const inlined = await inlineQuestCover(okSite.site, questOf(oculusUrl));
   assert.deepEqual(okSite.calls, [oculusUrl]);

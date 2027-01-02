@@ -10,8 +10,7 @@ import { LiveStageDom } from "@/components/beatsaber/live-stage-dom";
 import {
   checkWebGlSupport,
   formatViewerError,
-  preloadSceneModule,
-  resetSceneModuleCache,
+  loadSceneModule,
 } from "@/components/beatsaber/scene-loader";
 import { Card } from "@/components/ui/card";
 import { beatSaberSocketUrl, stripCameraSearchParam } from "@/lib/beatsaber-socket";
@@ -56,7 +55,10 @@ export function BeatSaberExperience() {
   }, [location.hash, location.pathname, location.search, location.state, navigate]);
 
   useEffect(() => {
-    void preloadSceneModule().catch(() => undefined);
+    // Preloading is optional. Mount retries missing models and reports failures to the viewer.
+    void loadSceneModule()
+      .then((scene) => scene.preloadSceneAssets())
+      .catch((error: unknown) => console.warn("[beatsaber] Scene preload failed", error));
   }, []);
 
   useEffect(() => {
@@ -166,14 +168,13 @@ export function BeatSaberExperience() {
       }
 
       try {
-        const sceneModule = await preloadSceneModule();
+        const sceneModule = await loadSceneModule();
         if (disposed) return;
         disposeScene = sceneModule.mountScene(host, {
           socketUrl,
           onError: reportStageError,
         });
       } catch (error: unknown) {
-        resetSceneModuleCache();
         reportStageError(
           formatViewerError(
             error,
@@ -218,7 +219,6 @@ export function BeatSaberExperience() {
 
   const handleRetry = () => {
     setStageError(null);
-    resetSceneModuleCache();
     setMountAttempt((attempt) => attempt + 1);
   };
 

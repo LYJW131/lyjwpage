@@ -2,13 +2,11 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import {
-  BEATSABER_LIVE_SOCKET_PATH,
   resolveBeatSaberSocketUrl,
   stripCameraSearchParam,
 } from "./beatsaber-socket.ts";
 
 test("Beat Saber 实时地址优先复用 workerUrl 解析后端并支持本地与同源回退", () => {
-  assert.equal(BEATSABER_LIVE_SOCKET_PATH, "/api/beatsaber/live");
   assert.equal(
     resolveBeatSaberSocketUrl("https://lyjw.me", "https://lyjw.me"),
     "wss://lyjw.me/api/beatsaber/live",

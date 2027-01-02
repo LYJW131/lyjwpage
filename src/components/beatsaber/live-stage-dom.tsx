@@ -4,7 +4,12 @@ import { memo } from "react";
 import { LogOut } from "lucide-react";
 import { Link } from "react-router";
 
-// Prevent parent re-renders from overwriting imperative HUD mutations made by the mounted scene.
+import AppImage from "@/components/app-image";
+
+// The live HUD owns the cover after mount. The transparent pixel leaves the first paint network-free.
+const EMPTY_COVER = "data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7";
+
+// Keep the HUD's live DOM values intact when the camera confirmation opens.
 export const LiveStageDom = memo(function LiveStageDom() {
   return (
     <>
@@ -13,10 +18,9 @@ export const LiveStageDom = memo(function LiveStageDom() {
       <div className="hud">
         <section id="top-left" aria-label="Current track">
           <div className="track">
-            {/* eslint-disable-next-line no-restricted-syntax -- Cover image src and opacity are imperatively managed by the mounted 3D live HUD. */}
-            <img id="cover" alt="" />
+            <AppImage id="cover" src={EMPTY_COVER} alt="" unoptimized />
             <div className="track-copy">
-              <h1 id="song-title">Waiting for live stream</h1>
+              <h1 id="song-title">Beat Saber Live</h1>
               <div id="artist" />
               <div id="map-info">
                 <span id="difficulty" />
@@ -25,7 +29,7 @@ export const LiveStageDom = memo(function LiveStageDom() {
             </div>
           </div>
           <div className="byline">
-            <span id="status-text">WAIT</span>
+            <span id="status-text">Connecting</span>
             <div className="timeline">
               <div id="elapsed" />
             </div>

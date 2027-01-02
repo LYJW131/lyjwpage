@@ -1,14 +1,13 @@
 import { workerUrl } from "@/lib/worker-url";
-
-export const BEATSABER_LIVE_SOCKET_PATH = "/api/beatsaber/live";
+import { BEATSABER_LIVE_PATH } from "@shared/beatsaber-protocol";
 
 export function resolveBeatSaberSocketUrl(
   backendUrl: string | undefined,
   pageOrigin?: string,
 ): string | null {
   return (
-    workerUrl(backendUrl, BEATSABER_LIVE_SOCKET_PATH, { websocket: true }) ??
-    workerUrl(pageOrigin, BEATSABER_LIVE_SOCKET_PATH, { websocket: true })
+    workerUrl(backendUrl, BEATSABER_LIVE_PATH, { websocket: true }) ??
+    workerUrl(pageOrigin, BEATSABER_LIVE_PATH, { websocket: true })
   );
 }
 

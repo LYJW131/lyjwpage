@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect } from "react";
+import { useEffect, useLayoutEffect, useState } from "react";
 import {
   isRouteErrorResponse,
   Links,
@@ -119,7 +119,8 @@ function BootAttributes() {
 
 export function Layout({ children }: { children: React.ReactNode }) {
   const { pathname } = useLocation();
-  const earlyLiveSocket = pathname === "/" && !MAINTENANCE ? liveSocketUrl() : null;
+  // 预连接脚本只随首份文档执行。客户端从观战页返回首页时，由首页的实时订阅建立连接。
+  const [earlyLiveSocket] = useState(() => (pathname === "/" && !MAINTENANCE ? liveSocketUrl() : null));
   const suppressBackdrop = Boolean(matchPath("/beatsaber", pathname));
 
   return (

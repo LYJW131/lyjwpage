@@ -51,7 +51,6 @@ export function mountScene(host, options) {
 
   const canvasHost = host.querySelector('#canvas-host') ?? host;
   const elStatusText = host.querySelector('#status-text');
-  const elSongTitle = host.querySelector('#song-title');
   const elStreamMeta = host.querySelector('#stream-meta');
   const elCenter = host.querySelector('#center-notice');
   const elCenterText = host.querySelector('#center-text');
@@ -64,6 +63,7 @@ export function mountScene(host, options) {
     if (!elCenter) return;
     if (!message) {
       elCenter.classList.remove('show');
+      if (elCenterText) elCenterText.textContent = '';
     } else {
       if (elCenterText) elCenterText.textContent = message;
       elCenter.classList.add('show');
@@ -112,7 +112,7 @@ export function mountScene(host, options) {
       if (stream.wsState === 'reconnecting') {
         setCenterNotice('Connection lost \u00b7 Reconnecting...');
       } else if (stream.wsState === 'open') {
-        setCenterNotice('Connected \u00b7 Waiting for live play...');
+        setCenterNotice(null);
       } else {
         setCenterNotice('Connecting to live stream...');
       }
@@ -135,14 +135,13 @@ export function mountScene(host, options) {
       elStatusText.classList.remove('idle', 'live', 'paused', 'ended');
       elStatusText.classList.add(st);
       elStatusText.textContent =
-        st === 'live' ? 'LIVE' : st === 'paused' ? 'PAUSED' : st === 'ended' ? 'ENDED' : 'WAIT';
+        st === 'live' ? 'LIVE' : st === 'paused' ? 'PAUSED' : st === 'ended' ? 'ENDED' : 'Waiting for a song';
     }
 
     const viewers = stream.stats.viewers || 1;
     const viewerLabel = `${viewers} ${viewers === 1 ? 'viewer' : 'viewers'}`;
 
     if (!s) {
-      if (elSongTitle) elSongTitle.textContent = 'Waiting for live session';
       if (elStreamMeta) {
         if (stream.wsState === 'reconnecting') {
           elStreamMeta.textContent = 'Reconnecting to live stream...';
@@ -309,8 +308,7 @@ export function mountScene(host, options) {
     const targetCam = KEY_TO_CAM[e.key];
     if (!targetCam) return;
     const btn = camButtons.find((b) => b.dataset.cam === targetCam);
-    // First-person entry must always go through the [data-cam="first"] button
-    // click so D's capture-phase motion-sickness confirmation cannot be bypassed.
+    // The first-person confirmation runs during click capture.
     if (targetCam === 'first') {
       btn?.click();
       return;
