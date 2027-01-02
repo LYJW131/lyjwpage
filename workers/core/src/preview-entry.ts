@@ -3,11 +3,11 @@ import { AnthropicEgress, BuildCoordinator, ChatQuota } from "../../ai/src/index
 import type { Env as AiEnv } from "../../ai/src/runtime";
 import aiWorker from "../../ai/src/worker";
 
-import apiWorker, { LivePushRoom, StateHub } from "./index";
+import apiWorker, { BeatSaberRoom, LivePushRoom, StateHub } from "./index";
 import { readPublicStatus } from "./public-status";
 import type { Env as ApiEnv } from "./runtime";
 
-export { AnthropicEgress, BuildCoordinator, ChatQuota, LivePushRoom, StateHub };
+export { AnthropicEgress, BeatSaberRoom, BuildCoordinator, ChatQuota, LivePushRoom, StateHub };
 
 type PreviewEnv = ApiEnv & Omit<AiEnv, "PUBLIC_STATUS"> & { PREVIEW_COMMIT_SHA?: string };
 

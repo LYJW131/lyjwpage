@@ -60,7 +60,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 105
     # 只读令牌：验证员能跑任意命令，回执由 publish job 发。
-    # id-token: write 供 verify-agent 用 GitHub OIDC 换取短期 Anthropic 令牌：fork PR 不授予该权限，
+    # id-token: write 供 verify-agent 用 GitHub OIDC 换取短期 Google Vertex AI 令牌（支持主备双账号自动降级）：fork PR 不授予该权限，
     # 本 job 中所有非 verify-agent 步骤均清空 ACTIONS_ID_TOKEN_REQUEST_*，ai Worker 另只认 main 上 build.yml 签的令牌。
     permissions:
       contents: read
@@ -177,10 +177,14 @@ jobs:
           base: origin/${{ needs.plan.outputs.base }}
           out-dir: ${{ runner.temp }}/verify-out
           prompt: ${{ steps.prompt.outputs.prompt }}
-          anthropic-federation-rule-id: ${{ vars.ANTHROPIC_FEDERATION_RULE_ID }}
-          anthropic-organization-id: ${{ vars.ANTHROPIC_ORGANIZATION_ID }}
-          anthropic-service-account-id: ${{ vars.ANTHROPIC_SERVICE_ACCOUNT_ID }}
-          anthropic-workspace-id: ${{ vars.ANTHROPIC_WORKSPACE_ID }}
+          model: google-vertex/gemini-helium
+          thinking: high
+          gcp-project-id: ${{ vars.GCP_PROJECT_ID }}
+          gcp-wif-provider: ${{ vars.GCP_WIF_PROVIDER }}
+          gcp-service-account: ${{ vars.GCP_SERVICE_ACCOUNT }}
+          gcp-fallback-project-id: ${{ vars.GCP_FALLBACK_PROJECT_ID }}
+          gcp-fallback-wif-provider: ${{ vars.GCP_FALLBACK_WIF_PROVIDER }}
+          gcp-fallback-service-account: ${{ vars.GCP_FALLBACK_SERVICE_ACCOUNT }}
           github-token: ${{ github.token }}
           default-branch: ${{ github.event.repository.default_branch }}
       # 验证员能在产物目录里建符号链接，upload-artifact 会把链接指向的文件内容一起传上去
@@ -271,12 +275,14 @@ jobs:
           pr: ${{ env.PR }}
           base: origin/${{ needs.plan.outputs.base }}
           prompt: ${{ steps.prompt.outputs.prompt }}
-          model: anthropic/claude-opus-5-5
+          model: google-vertex/gemini-4-neon
           thinking: high
-          anthropic-federation-rule-id: ${{ vars.ANTHROPIC_FEDERATION_RULE_ID }}
-          anthropic-organization-id: ${{ vars.ANTHROPIC_ORGANIZATION_ID }}
-          anthropic-service-account-id: ${{ vars.ANTHROPIC_SERVICE_ACCOUNT_ID }}
-          anthropic-workspace-id: ${{ vars.ANTHROPIC_WORKSPACE_ID }}
+          gcp-project-id: ${{ vars.GCP_PROJECT_ID }}
+          gcp-wif-provider: ${{ vars.GCP_WIF_PROVIDER }}
+          gcp-service-account: ${{ vars.GCP_SERVICE_ACCOUNT }}
+          gcp-fallback-project-id: ${{ vars.GCP_FALLBACK_PROJECT_ID }}
+          gcp-fallback-wif-provider: ${{ vars.GCP_FALLBACK_WIF_PROVIDER }}
+          gcp-fallback-service-account: ${{ vars.GCP_FALLBACK_SERVICE_ACCOUNT }}
           github-token: ${{ github.token }}
           default-branch: ${{ github.event.repository.default_branch }}
 

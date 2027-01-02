@@ -27,8 +27,7 @@ import {
   readImageBytes,
   variantShape,
 } from "@/lib/image-proxy";
-import { remoteImageDataUri } from "@/lib/remote-image";
-import { isBeatSaberSongCoverUrl } from "@/lib/quest-now-display";
+import { dataUri, inlineSiteAsset } from "@/lib/inline-site-asset";
 import { LYRICS_PATH } from "@shared/apple-music-paths";
 import type { LyricsResult } from "@shared/lyrics-ttml";
 import { STALE_NEXT_SCRIPT, archivedAssetKeys, isStaleNextScript } from "@/lib/asset-archive";
@@ -368,35 +367,15 @@ export class RenderedSite extends WorkerEntrypoint<Env> implements SiteCacheRpc 
           return null;
         }
       },
-      asset: async (src) => {
-        try {
-          const target = new URL(src, "https://site.internal");
-          if (target.origin !== "https://site.internal") return await remoteImageDataUri(target.href);
-          const init = { signal: AbortSignal.timeout(FIRST_SCREEN_FETCH_TIMEOUT_MS) };
-          if (isBeatSaberSongCoverUrl(src)) {
-            const cover = isProduction(env)
-              ? await env.CORE_SERVICE.fetch(new Request(target, init))
-              : await fetch(`${backendOrigin(env)}${src}`, init);
-            return dataUri(cover, "image/jpeg");
-          }
-          const response = imageObjectKeyFromPath(target.pathname)
-            ? await ctx.exports.ImageVariants.fetch(imageObjectRequest(new Request(target, init)))
-            : await env.ASSETS.fetch(new Request(target, init));
-          if (!response.ok) console.warn("[site-asset] inline failed", { host: target.host, status: response.status });
-          return await dataUri(response, "application/octet-stream");
-        } catch (error) {
-          console.warn("[site-asset] inline failed", { host: new URL(src, "https://site.internal").host, error: String(error) });
-          return null;
-        }
-      },
+      asset: (src) => inlineSiteAsset(src, {
+        core: (request) => isProduction(env)
+          ? env.CORE_SERVICE.fetch(request)
+          : fetch(`${backendOrigin(env)}${new URL(request.url).pathname}`, { signal: request.signal }),
+        image: (request) => ctx.exports.ImageVariants.fetch(request),
+        asset: (request) => env.ASSETS.fetch(request),
+      }),
     };
   }
-}
-
-async function dataUri(response: Response, fallbackType: string): Promise<string | null> {
-  if (!response.ok) return null;
-  const base64 = Buffer.from(await response.arrayBuffer()).toString("base64");
-  return `data:${response.headers.get("Content-Type") ?? fallbackType};base64,${base64}`;
 }
 
 function backendRedirect(env: Env, url: URL): Response {
