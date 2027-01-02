@@ -10,8 +10,8 @@ import {
   resolveCatalogSongs,
   type CatalogTrack,
 } from "@shared/apple-catalog";
-import { readPrefetchKey, type PrefetchKeyPayload } from "@shared/apple-music-auth";
-import { CATALOG_PATH, LYRICS_PATH, MOTION_ARTWORK_PATH } from "@shared/apple-music-paths";
+import { notifySongAlbumResolved, readPrefetchKey, type PrefetchKeyPayload } from "@shared/apple-music-auth";
+import { CATALOG_PATH, LYRICS_PATH, MOTION_ARTWORK_PATH, parsePlayableCatalogSource } from "@shared/apple-music-paths";
 import { lyricsTtlMs, resolveLyrics } from "@shared/lyrics";
 import type { LyricsResult } from "@shared/lyrics-ttml";
 import { motionTtlMs, NO_MOTION, resolveMotionArtwork, type MotionResult } from "@shared/motion-artwork";
@@ -148,6 +148,10 @@ const catalog: AppleLookup = {
           return jsonResponse({ album: null, error: "Missing or invalid song id" }, 400);
         }
         const album = await resolveCatalogSongAlbum(id, sf);
+        if (album && isValidNumericCatalogId(album.id)) {
+          const albumSf = parsePlayableCatalogSource(album, sf)?.storefront ?? sf;
+          await notifySongAlbumResolved(id, album.id, albumSf).catch(() => {});
+        }
         return jsonResponse({ album }, 200, Math.round(catalogTtlMs(album !== null) / 1000));
       }
 

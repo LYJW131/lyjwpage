@@ -11,6 +11,7 @@ export type AppleMusicAuth = {
   credentials(): Promise<AppleMusicCredentialsResult>;
   wrapperLyrics?: (songId: string, storefront?: string) => Promise<string | null>;
   prefetchKey?: () => Promise<PrefetchKeyPayload | null>;
+  onSongAlbumResolved?: (songId: string, albumId: string, storefront: string) => Promise<void>;
 };
 
 let auth: AppleMusicAuth | null = null;
@@ -38,4 +39,14 @@ export function readPrefetchKey(): Promise<PrefetchKeyPayload | null> {
   const fn = auth?.prefetchKey;
   if (!fn) return Promise.resolve(null);
   return fn();
+}
+
+export function notifySongAlbumResolved(
+  songId: string,
+  albumId: string,
+  storefront: string,
+): Promise<void> {
+  const fn = auth?.onSongAlbumResolved;
+  if (!fn) return Promise.resolve();
+  return fn(songId, albumId, storefront);
 }

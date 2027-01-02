@@ -8,6 +8,7 @@ import { withRequestState } from "@shared/request-state";
 import { FakeStorage, installTestStorage } from "@shared/testing/fake-storage";
 
 import { isPlayableTrackAllowed, resetAllowlistCacheForTest } from "../player-allowlist";
+import { sqliteAllowlistNamespace } from "../testing/sqlite-allowlist";
 import { ACTIVE_FOLLOW_MS, ACTIVE_HOLD_MS, ACTIVE_POLL_MS, appleRecentDue, assemble, followRecentTracks, IDLE_EVERY_MINUTES, maskOwnerName, nextPollAt, OWNER_ALIAS, prewarmRecentCatalogAndAllowlist } from "./apple-recent";
 
 const MINUTE = 60_000;
@@ -170,8 +171,9 @@ test("自建歌单的资料库封面短暂缺失只短存，资料库恢复后�
   }
 });
 
-test("prewarmRecentCatalogAndAllowlist 预热公开目录并将展示曲目写入 48h 白名单", async () => {
+test("prewarmRecentCatalogAndAllowlist 预热公开目录及最近单曲所属专辑并写入 DO 白名单", async () => {
   resetAllowlistCacheForTest();
+  const { ns } = sqliteAllowlistNamespace();
   const store = new Map<string, string>();
   store.set("lyjwpage:apple-web-token", JSON.stringify({ token: "web-tok", expiresAt: Date.now() + 3_600_000 }));
   const kv: AppleCacheKv = {
@@ -197,13 +199,30 @@ test("prewarmRecentCatalogAndAllowlist 预热公开目录并将展示曲目写�
         }],
       });
     }
+    if (url.includes("/v1/catalog/cn/songs?ids=10003&relate=albums")) {
+      return Response.json({
+        data: [{
+          id: "10003",
+          attributes: { name: "T3", artistName: "A", albumName: "Elsewhere Album", url: "https://music.apple.com/cn/album/elsewhere/9002?i=10003" },
+          relationships: { albums: { data: [{ id: "9002", attributes: { name: "Elsewhere Album", artistName: "A", url: "https://music.apple.com/cn/album/elsewhere/9002" } }] } },
+        }],
+      });
+    }
+    if (url.includes("/v1/catalog/cn/albums/9002/tracks")) {
+      return Response.json({
+        data: [
+          { id: "10003", attributes: { name: "T3", artistName: "A", albumName: "Elsewhere Album", durationInMillis: 180_000 } },
+          { id: "10004", attributes: { name: "T4", artistName: "A", albumName: "Elsewhere Album", durationInMillis: 190_000 } },
+        ],
+      });
+    }
     return new Response("not found", { status: 404 });
   }) as typeof fetch;
 
   try {
     const recorded = await withRequestState(() =>
       prewarmRecentCatalogAndAllowlist(
-        { APPLE_CACHE: kv, STORAGE_PREFIX: "lyjwpage" },
+        { APPLE_CACHE: kv, CRON_SLOTS: ns },
         [{
           id: "9001",
           title: "Album",
@@ -217,11 +236,12 @@ test("prewarmRecentCatalogAndAllowlist 预热公开目录并将展示曲目写�
         [{ id: "10003", songId: "10003", title: "T3", artist: "A", album: null }],
       ),
     );
-    assert.equal(recorded, 3);
-    assert.equal(await isPlayableTrackAllowed(kv, "10001"), true);
-    assert.equal(await isPlayableTrackAllowed(kv, "10002"), true);
-    assert.equal(await isPlayableTrackAllowed(kv, "10003"), true);
-    assert.equal(await isPlayableTrackAllowed(kv, "99999"), false);
+    assert.equal(recorded, 4);
+    assert.equal(await isPlayableTrackAllowed(ns, "10001"), true);
+    assert.equal(await isPlayableTrackAllowed(ns, "10002"), true);
+    assert.equal(await isPlayableTrackAllowed(ns, "10003"), true);
+    assert.equal(await isPlayableTrackAllowed(ns, "10004"), true);
+    assert.equal(await isPlayableTrackAllowed(ns, "99999"), false);
   } finally {
     globalThis.fetch = originalFetch;
     installAppleCache(null);

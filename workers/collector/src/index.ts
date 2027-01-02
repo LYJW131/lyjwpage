@@ -2,15 +2,15 @@ import { WorkerEntrypoint } from "cloudflare:workers";
 import { isAppleMusicHttpPath } from "@shared/apple-music-paths";
 import type { CollectorJobOutcome, CollectorRpc } from "@shared/collector";
 import type { PlayingQueueTrack } from "@shared/playing-queue";
+import { withRequestState } from "@shared/request-state";
 import type { EnrichmentFollowUp, EnrichmentOutcome } from "@shared/track-enrichment";
 import type { LocalNowPlaying } from "@shared/types";
 
 import { serveAppleLookup, serveAppleMusic } from "./apple-music-http";
 import { driveCoreRound } from "./core-round";
 import { CRON_SLOTS_NAME } from "./cron-slots";
-import { enrichmentTrackIds, enrichTrack, followUpTrack } from "./enrichment";
+import { enrollEnrichmentTracks, enrichTrack, followUpTrack } from "./enrichment";
 import type { Env } from "./env";
-import { recordPlayableTrackIds } from "./player-allowlist";
 import { isLateRound, roundTime, runNamed, runScheduled } from "./registry";
 import { installCollectorPorts } from "./ports";
 import { bindEnv } from "./runtime";
@@ -28,9 +28,10 @@ export class Collector extends WorkerEntrypoint<Env> implements CollectorRpc {
   async enrichTrack(music: LocalNowPlaying | null, upcomingTracks: PlayingQueueTrack[]): Promise<EnrichmentOutcome | null> {
     bindEnv(this.env);
     const outcome = await enrichTrack(music, upcomingTracks);
-    const ids = enrichmentTrackIds(outcome?.enrichment);
-    if (ids.length > 0) {
-      this.ctx.waitUntil(recordPlayableTrackIds(this.env.APPLE_CACHE, ids, { prefix: this.env.STORAGE_PREFIX }).catch(() => {}));
+    if (outcome?.enrichment && this.env.CRON_SLOTS) {
+      this.ctx.waitUntil(
+        withRequestState(() => enrollEnrichmentTracks(bindEnv(this.env), outcome.enrichment)).catch(() => {}),
+      );
     }
     return outcome;
   }

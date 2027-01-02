@@ -1,67 +1,49 @@
-import type { AppleCacheKv } from "@shared/apple-cache";
-import { object } from "@shared/json";
+import {
+  PLAYER_ALLOWLIST_TTL_MS,
+  type PlayerAllowlistSnapshot,
+} from "./player-allowlist-store";
 
-const ALLOWLIST_KEY_SUFFIX = "player:allowlist:v1";
+export { PLAYER_ALLOWLIST_MAX_ENTRIES, PLAYER_ALLOWLIST_TTL_MS, type PlayerAllowlistSnapshot } from "./player-allowlist-store";
+
+const CRON_SLOTS_SINGLETON = "global";
 const NUMERIC_ADAM_ID_RE = /^\d{1,20}$/;
+const ISOLATE_SNAPSHOT_TTL_MS = 30_000;
+const ISOLATE_MISS_REFRESH_COOLDOWN_MS = 2_000;
 
-export const PLAYER_ALLOWLIST_TTL_MS = 48 * 60 * 60 * 1000;
-const PLAYER_ALLOWLIST_REFRESH_THRESHOLD_MS = 36 * 60 * 60 * 1000;
-const PLAYER_ALLOWLIST_KV_TTL_SECONDS = 7 * 24 * 60 * 60;
-const PLAYER_ALLOWLIST_MAX_ENTRIES = 2_000;
-const ISOLATE_CACHE_TTL_MS = 30_000;
-
-type AllowlistRecord = {
-  updatedAt: number;
-  entries: Record<string, number>;
+export type PlayerAllowlistStub = {
+  recordPlayableTracks(ids: string[], now?: number): Promise<number> | number;
+  playerAllowlistSnapshot(now?: number): Promise<PlayerAllowlistSnapshot> | PlayerAllowlistSnapshot;
 };
 
-let isolateCache: { kv: AppleCacheKv; key: string; loadedAt: number; record: AllowlistRecord | null } | null = null;
+export type PlayerAllowlistNamespace = {
+  getByName(name: string, options?: { locationHint?: string }): PlayerAllowlistStub;
+};
+
+type IsolateSnapshot = {
+  ns: PlayerAllowlistNamespace;
+  loadedAt: number;
+  snapshot: PlayerAllowlistSnapshot;
+};
+
+let isolateSnapshot: IsolateSnapshot | null = null;
 
 export function resetAllowlistCacheForTest(): void {
-  isolateCache = null;
+  isolateSnapshot = null;
 }
 
-function allowlistKey(prefix = process.env.STORAGE_PREFIX ?? "lyjwpage"): string {
-  return `${prefix}:${ALLOWLIST_KEY_SUFFIX}`;
-}
-
-function parseAllowlist(raw: string | null): AllowlistRecord | null {
-  if (!raw) return null;
-  try {
-    const parsed = object(JSON.parse(raw));
-    const rawEntries = object(parsed?.entries);
-    if (!parsed || !rawEntries) return null;
-    const entries: Record<string, number> = {};
-    for (const [id, exp] of Object.entries(rawEntries)) {
-      if (NUMERIC_ADAM_ID_RE.test(id) && typeof exp === "number" && Number.isFinite(exp)) {
-        entries[id] = exp;
-      }
-    }
-    const updatedAt = typeof parsed.updatedAt === "number" && Number.isFinite(parsed.updatedAt) ? parsed.updatedAt : 0;
-    return { updatedAt, entries };
-  } catch {
-    return null;
-  }
-}
-
-async function readAllowlistFromKv(kv: AppleCacheKv, key: string, now: number): Promise<AllowlistRecord | null> {
-  try {
-    const raw = await kv.get(key, "text");
-    const record = parseAllowlist(raw);
-    isolateCache = { kv, key, loadedAt: now, record };
-    return record;
-  } catch (error) {
-    console.warn("[player-allowlist] kv read failed:", error instanceof Error ? error.message : String(error));
-    return null;
-  }
+function getStub(ns: PlayerAllowlistNamespace | undefined): PlayerAllowlistStub | null {
+  if (!ns) return null;
+  return ns.getByName(CRON_SLOTS_SINGLETON, { locationHint: "apac" });
 }
 
 export async function recordPlayableTrackIds(
-  kv: AppleCacheKv | undefined,
+  ns: PlayerAllowlistNamespace | undefined,
   ids: Iterable<string | null | undefined>,
-  opts: { now?: number; prefix?: string } = {},
+  opts: { now?: number } = {},
 ): Promise<number> {
-  if (!kv) return 0;
+  if (!ns) return 0;
+  const stub = getStub(ns);
+  if (!stub) return 0;
 
   const valid = new Set<string>();
   for (const raw of ids) {
@@ -71,73 +53,59 @@ export async function recordPlayableTrackIds(
   if (valid.size === 0) return 0;
 
   const now = opts.now ?? Date.now();
-  const key = allowlistKey(opts.prefix);
-  const existing = await readAllowlistFromKv(kv, key, now);
-  const nextEntries: Record<string, number> = {};
-  let dirty = existing === null;
+  const list = Array.from(valid);
+  const count = await stub.recordPlayableTracks(list, now);
 
-  if (existing) {
-    for (const [id, exp] of Object.entries(existing.entries)) {
-      if (exp > now) nextEntries[id] = exp;
-      else dirty = true;
+  if (isolateSnapshot && isolateSnapshot.ns === ns) {
+    const targetExpiry = now + PLAYER_ALLOWLIST_TTL_MS;
+    const entries = { ...isolateSnapshot.snapshot.entries };
+    for (const id of list) {
+      entries[id] = Math.max(entries[id] ?? 0, targetExpiry);
     }
+    isolateSnapshot = {
+      ns,
+      loadedAt: now,
+      snapshot: { initialized: true, entries },
+    };
   }
 
-  const targetExpiry = now + PLAYER_ALLOWLIST_TTL_MS;
-  for (const id of valid) {
-    const currentExp = nextEntries[id] ?? 0;
-    if (currentExp === 0 || currentExp - now < PLAYER_ALLOWLIST_REFRESH_THRESHOLD_MS) {
-      nextEntries[id] = targetExpiry;
-      dirty = true;
-    }
-  }
-
-  if (!dirty) return 0;
-
-  const keys = Object.keys(nextEntries);
-  if (keys.length > PLAYER_ALLOWLIST_MAX_ENTRIES) {
-    keys.sort((a, b) => (nextEntries[b] ?? 0) - (nextEntries[a] ?? 0));
-    const trimmed: Record<string, number> = {};
-    for (const id of keys.slice(0, PLAYER_ALLOWLIST_MAX_ENTRIES)) {
-      trimmed[id] = nextEntries[id]!;
-    }
-    const record: AllowlistRecord = { updatedAt: now, entries: trimmed };
-    await kv.put(key, JSON.stringify(record), { expirationTtl: PLAYER_ALLOWLIST_KV_TTL_SECONDS });
-    isolateCache = { kv, key, loadedAt: now, record };
-    return valid.size;
-  }
-
-  const record: AllowlistRecord = { updatedAt: now, entries: nextEntries };
-  await kv.put(key, JSON.stringify(record), { expirationTtl: PLAYER_ALLOWLIST_KV_TTL_SECONDS });
-  isolateCache = { kv, key, loadedAt: now, record };
-  return valid.size;
+  return count;
 }
 
 export async function isPlayableTrackAllowed(
-  kv: AppleCacheKv | undefined,
+  ns: PlayerAllowlistNamespace | undefined,
   adamId: string,
-  opts: { now?: number; prefix?: string } = {},
+  opts: { now?: number; strict?: boolean } = {},
 ): Promise<boolean> {
-  if (adamId === "0") return true;
+  const strict = opts.strict === true;
+  if (adamId === "0") return !strict;
   if (!NUMERIC_ADAM_ID_RE.test(adamId)) return false;
-  if (!kv) return true;
+
+  if (!ns) return !strict;
+  const stub = getStub(ns);
+  if (!stub) return !strict;
 
   const now = opts.now ?? Date.now();
-  const key = allowlistKey(opts.prefix);
 
-  if (
-    isolateCache &&
-    isolateCache.kv === kv &&
-    isolateCache.key === key &&
-    now - isolateCache.loadedAt < ISOLATE_CACHE_TTL_MS
-  ) {
-    const cachedRecord = isolateCache.record;
-    if (cachedRecord === null) return true;
-    if ((cachedRecord.entries[adamId] ?? 0) > now) return true;
+  if (isolateSnapshot && isolateSnapshot.ns === ns) {
+    const ageMs = now - isolateSnapshot.loadedAt;
+    if (ageMs < ISOLATE_SNAPSHOT_TTL_MS) {
+      const snap = isolateSnapshot.snapshot;
+      if (snap.initialized && (snap.entries[adamId] ?? 0) > now) return true;
+      // 未命中但在冷却期内直接沿用最近快照，避免随机 ID 洪泛每次都打回源 DO。
+      if (ageMs < ISOLATE_MISS_REFRESH_COOLDOWN_MS) {
+        return snap.initialized ? false : !strict;
+      }
+    }
   }
 
-  // 进程内缓存未命中具体曲目时回查一次 KV，防止新切歌刚写入白名单被旧缓存误拦。
-  const fresh = await readAllowlistFromKv(kv, key, now);
-  if (fresh === null) return true;
-  return (fresh.entries[adamId] ?? 0) > now;
+  try {
+    const fresh = await stub.playerAllowlistSnapshot(now);
+    isolateSnapshot = { ns, loadedAt: now, snapshot: fresh };
+    if (!fresh.initialized) return !strict;
+    return (fresh.entries[adamId] ?? 0) > now;
+  } catch (error) {
+    console.warn("[player-allowlist] DO read failed:", error instanceof Error ? error.message : String(error));
+    return !strict;
+  }
 }

@@ -108,9 +108,7 @@ export async function proxyPlayerKey(
     return jsonResponse({ code: built.status, msg: built.msg }, { status: built.status, headers: cors });
   }
 
-  const allowed = await isPlayableTrackAllowed(env.APPLE_CACHE, built.adamId, {
-    prefix: env.STORAGE_PREFIX,
-  });
+  const allowed = await isPlayableTrackAllowed(env.CRON_SLOTS, built.adamId);
   if (!allowed) {
     return jsonResponse({ code: 403, msg: "Track not available on this site" }, { status: 403, headers: cors });
   }
