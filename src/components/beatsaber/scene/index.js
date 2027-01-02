@@ -2,6 +2,7 @@
 import { preloadSceneAssets } from './assets.js';
 import { LiveAudioEngine } from './audio.js';
 import { LiveHud } from './hud.js';
+import { createPackController } from './pack-controller.js';
 import { BeatSaberRenderer } from './renderer.js';
 import { LiveStreamState } from './stream.js';
 
@@ -54,6 +55,7 @@ export function mountScene(host, options) {
   const elStreamMeta = host.querySelector('#stream-meta');
   const elCenter = host.querySelector('#center-notice');
   const elCenterText = host.querySelector('#center-text');
+  const elBtnMusic = host.querySelector('#btn-music');
   const elBtnSfx = host.querySelector('#btn-sfx');
   const elBtnDebris = host.querySelector('#btn-debris');
   const elBtnClean = host.querySelector('#btn-clean');
@@ -97,6 +99,7 @@ export function mountScene(host, options) {
 
   const hud = new LiveHud(host);
   const audioEngine = new LiveAudioEngine();
+  let packController = null;
 
   function syncNotice() {
     if (disposed) return;
@@ -215,6 +218,10 @@ export function mountScene(host, options) {
         sceneRenderer.configureSessionStage(session);
         syncNotice();
         updateHeaderUI();
+        void packController?.resetSession(session);
+      },
+      onPackReady: (session) => {
+        if (!disposed) void packController?.hydrateSession(session);
       },
       onIdle: () => {
         host.classList.remove('in-session');
@@ -222,6 +229,7 @@ export function mountScene(host, options) {
         hud.reset();
         sceneRenderer.clearDynamicEntities();
         sceneRenderer.configureSessionStage(null);
+        void packController?.resetSession(null);
         syncNotice();
         updateHeaderUI();
       },
@@ -239,6 +247,7 @@ export function mountScene(host, options) {
       },
       onStateChange: (kind) => {
         if (kind === 'pause' || kind === 'end') {
+          audioEngine.stop(kind === 'end' ? 0.03 : 0.025);
           audioEngine.resetScheduledHits();
         }
         sceneRenderer.requestRedraw();
@@ -262,6 +271,14 @@ export function mountScene(host, options) {
     btn.addEventListener('click', onClick);
     camClickCleanups.push(() => btn.removeEventListener('click', onClick));
   }
+
+  packController = createPackController({
+    stream,
+    audioEngine,
+    sceneRenderer,
+    hud,
+    button: elBtnMusic,
+  });
 
   let sfxRequestId = 0;
   function updateSfxButton() {
@@ -363,7 +380,10 @@ export function mountScene(host, options) {
     if (disposed) return;
     rafId = requestAnimationFrame(tick);
 
-    const { dt, jumped, still } = stream.advancePlayhead();
+    const { dt, jumped, still } = stream.advancePlayhead(undefined, {
+      enabled: Boolean(packController?.musicEnabled),
+      engine: audioEngine,
+    });
     if (jumped) {
       audioEngine.resetScheduledHits();
       sceneRenderer.requestRedraw();
@@ -400,6 +420,7 @@ export function mountScene(host, options) {
   return function dispose() {
     if (disposed) return;
     disposed = true;
+    packController?.dispose();
 
     if (rafId) {
       cancelAnimationFrame(rafId);

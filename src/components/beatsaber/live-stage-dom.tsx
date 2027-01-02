@@ -132,6 +132,15 @@ export const LiveStageDom = memo(function LiveStageDom() {
             </button>
           </div>
           <span className="pill-sep" aria-hidden="true" />
+          <button
+            type="button"
+            className="pill-btn"
+            id="btn-music"
+            title="Toggle track music"
+            aria-pressed="false"
+          >
+            Music: Off
+          </button>
           <button type="button" className="pill-btn" id="btn-sfx" title="Cycle hit sound mode (Off / Saber / Tick)" aria-pressed="false">
             SFX: Off
           </button>

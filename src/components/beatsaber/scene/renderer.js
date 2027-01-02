@@ -11,7 +11,7 @@ import { loadSceneObjTexts } from './assets.js';
 import { BeatSaberAvatar, bsPoseToThree } from './avatar.js';
 import { BloomFogPipeline, LAYER_MAIN } from './bloomfog.js';
 import { BeatSaberEffects } from './effects.js';
-import { FRAME_STRIDE } from './protocol.js';
+import { FRAME_STRIDE, mergeColorSchemes } from './protocol.js';
 import {
   DitherOutputShader,
   createChainLinkGeometry,
@@ -325,6 +325,32 @@ export class BeatSaberRenderer {
     this.requestRedraw();
   }
 
+  // Hot-upgrade the stage and color scheme mid-session without clearing saber trails or active judgments.
+  applySessionPack(session, packResult) {
+    if (this.disposed || !session) return;
+    const mergedScheme = mergeColorSchemes(packResult?.mapColorScheme, session.environment?.colorScheme);
+    this.applyColorScheme(mergedScheme);
+    const packPatch = packResult?.chromaPatch;
+    const sessPatch = session.environment?.chromaPatch;
+    const envItems =
+      Array.isArray(packPatch?.environment) && packPatch.environment.length > 0
+        ? packPatch.environment
+        : Array.isArray(sessPatch?.environment)
+          ? sessPatch.environment
+          : [];
+    const mats =
+      packPatch?.materials && Object.keys(packPatch.materials).length > 0
+        ? packPatch.materials
+        : sessPatch?.materials || {};
+    const envName = packResult?.environmentName || session.environment?.environmentName || 'DefaultEnvironment';
+    if (envItems.length > 0 || Object.keys(mats).length > 0) {
+      this.stage.build(envName, envItems, mats);
+    } else {
+      this.stage.build(envName);
+    }
+    this.requestRedraw();
+  }
+
   clearDynamicEntities() {
     this.effects.clearDynamic();
     this.requestRedraw();
@@ -400,7 +426,7 @@ export class BeatSaberRenderer {
     this.stage.update(t, beat, chartData.events, dtWall);
 
     if (stream.status === 'live') {
-      audioEngine.scheduleHits(t, stream.notes);
+      audioEngine.scheduleHits(t, stream.notes, stream.songTimeOffset);
     }
 
     this.effects.renderFrame(stream, this.assets);

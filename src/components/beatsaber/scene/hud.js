@@ -167,7 +167,17 @@ export class LiveHud {
         SWING_WINDOW +
         ' good swings per hand, and 2-second saber tip acceleration curve above or below zero.',
     );
+    this._coverObjectUrl = null;
     this.reset();
+  }
+
+  _revokeCoverObjectUrl() {
+    if (this._coverObjectUrl) {
+      try {
+        URL.revokeObjectURL(this._coverObjectUrl);
+      } catch {}
+      this._coverObjectUrl = null;
+    }
   }
 
   reset(initial) {
@@ -182,6 +192,7 @@ export class LiveHud {
   }
 
   cover(dataUrl) {
+    this._revokeCoverObjectUrl();
     const img = this.nodes.cover;
     if (!img) return;
     img.onload = null;
@@ -200,6 +211,55 @@ export class LiveHud {
       img.style.opacity = '0';
     };
     img.src = safeUrl;
+  }
+
+  coverBytes(rawBytes) {
+    const img = this.nodes.cover;
+    if (!img || !(rawBytes instanceof Uint8Array) || rawBytes.byteLength < 12) return;
+    if (typeof Blob === 'undefined' || typeof URL === 'undefined' || typeof URL.createObjectURL !== 'function') {
+      return;
+    }
+    let mime = null;
+    if (rawBytes[0] === 0xff && rawBytes[1] === 0xd8 && rawBytes[2] === 0xff) {
+      mime = 'image/jpeg';
+    } else if (
+      rawBytes[0] === 0x89 &&
+      rawBytes[1] === 0x50 &&
+      rawBytes[2] === 0x4e &&
+      rawBytes[3] === 0x47 &&
+      rawBytes[4] === 0x0d &&
+      rawBytes[5] === 0x0a &&
+      rawBytes[6] === 0x1a &&
+      rawBytes[7] === 0x0a
+    ) {
+      mime = 'image/png';
+    } else if (
+      rawBytes[0] === 0x52 &&
+      rawBytes[1] === 0x49 &&
+      rawBytes[2] === 0x46 &&
+      rawBytes[3] === 0x46 &&
+      rawBytes[8] === 0x57 &&
+      rawBytes[9] === 0x45 &&
+      rawBytes[10] === 0x42 &&
+      rawBytes[11] === 0x50
+    ) {
+      mime = 'image/webp';
+    }
+    if (!mime) return;
+
+    this._revokeCoverObjectUrl();
+    const url = URL.createObjectURL(new Blob([rawBytes], { type: mime }));
+    this._coverObjectUrl = url;
+    img.onload = () => {
+      img.style.opacity = '1';
+    };
+    img.onerror = () => {
+      this._revokeCoverObjectUrl();
+      img.removeAttribute('src');
+      img.style.opacity = '0';
+    };
+    img.style.opacity = '0';
+    img.src = url;
   }
 
   track(song) {
