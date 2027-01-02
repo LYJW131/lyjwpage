@@ -2,6 +2,8 @@ import type { LiveEvent } from "@shared/live-events";
 import { filterStatusTags } from "@shared/status-views";
 
 import { currentContext, requestStore } from "@core/runtime";
+import { BEATSABER_ROOM_ID } from "./beatsaber-controller";
+import type { BeatSaberRoom } from "./beatsaber-room";
 import type { LivePushRoom } from "./origin-worker";
 import type { Env } from "./runtime";
 
@@ -58,6 +60,10 @@ const ROOM_ID = "global-apac";
 // locationHint 只在对象首次创建时生效，已存在的对象不会搬家；要换位置只能换 ROOM_ID。
 export function liveRoom(env: Env): DurableObjectStub<LivePushRoom> {
   return env.LIVE_PUSH.get(env.LIVE_PUSH.idFromName(ROOM_ID), { locationHint: "apac" });
+}
+
+export function beatSaberRoom(env: Env): DurableObjectStub<BeatSaberRoom> {
+  return env.BEAT_SABER.get(env.BEAT_SABER.idFromName(BEATSABER_ROOM_ID), { locationHint: "apac" });
 }
 
 export async function publish(event: LiveEvent): Promise<void> {

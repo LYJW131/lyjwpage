@@ -16,7 +16,7 @@ export type QuestPlaying = {
 export type QuestPresence = {
   observedAt: number;
   receivedAt: number;
-  discordStatus: "online" | "idle" | "dnd" | "offline";
+  discordStatus?: "online" | "idle" | "dnd" | "offline";
   playing: QuestPlaying | null;
 };
 

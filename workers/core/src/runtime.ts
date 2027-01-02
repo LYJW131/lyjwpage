@@ -1,6 +1,7 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import type { SiteCacheRpc } from "@shared/site-cache";
 import type { StorageClient } from "@shared/storage-client";
+import type { BeatSaberRoom } from "./beatsaber-room";
 import type { LivePushRoom } from "./origin-worker";
 import type { StateHub } from "./state-hub";
 import type { DevOverrideReader } from "./dev-override-reader";
@@ -9,6 +10,7 @@ import { previewWorkerEnabled } from "./preview";
 export interface Env {
   LIVE_PUSH: DurableObjectNamespace<LivePushRoom>;
   STATE: DurableObjectNamespace<StateHub>;
+  BEAT_SABER: DurableObjectNamespace<BeatSaberRoom>;
   DEV_OVERRIDE_READER?: Service<DevOverrideReader>;
   HISTORY?: D1Database;
   LAG?: KVNamespace;

@@ -13,7 +13,9 @@ import {
   type SocketMark,
   type SocketSample,
 } from "./live-census";
-import { liveRoom } from "./live-platform";
+import { rejectBeatSaberWatchRequest } from "./beatsaber-controller";
+import { beatSaberRoom, liveRoom } from "./live-platform";
+import { BEATSABER_LIVE_PATH } from "@shared/beatsaber-protocol";
 import { getCorsHeaders, isAllowedOrigin, isForeignOrigin, jsonResponse } from "@shared/http-origins";
 import { isPublicApiPath, pathForEventType } from "./public-api";
 import { executePublicRequest } from "./public-execution";
@@ -240,6 +242,12 @@ export class LivePushRoom extends DurableObject<Env> {
 const worker = {
   async fetch(request: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
     const url = new URL(request.url);
+
+    if (url.pathname === BEATSABER_LIVE_PATH) {
+      const rejected = rejectBeatSaberWatchRequest(request, env);
+      if (rejected) return rejected;
+      return beatSaberRoom(env).fetch(new Request("https://beatsaber/watch", { headers: { Upgrade: "websocket" } }));
+    }
 
     const cors = getCorsHeaders(request, env);
     if (AI_HTTP_PATHS.has(url.pathname)) {

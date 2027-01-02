@@ -53,6 +53,10 @@ crons = []
 name = "STATE"
 class_name = "StateHub"
 
+[[durable_objects.bindings]]
+name = "BEAT_SABER"
+class_name = "BeatSaberRoom"
+
 [[migrations]]
 tag = "v1-transfer-from-api"
 
@@ -65,6 +69,10 @@ to = "LivePushRoom"
 from = "StateHub"
 from_script = "api"
 to = "StateHub"
+
+[[migrations]]
+tag = "v2-beatsaber-room"
+new_sqlite_classes = ["BeatSaberRoom"]
 
 # Preview 不继承生产绑定，要用的绑定（DO、AI、限流）都得在下面重声明。
 [previews.vars]
@@ -80,6 +88,10 @@ class_name = "LivePushRoom"
 [[previews.durable_objects.bindings]]
 name = "STATE"
 class_name = "StateHub"
+
+[[previews.durable_objects.bindings]]
+name = "BEAT_SABER"
+class_name = "BeatSaberRoom"
 
 [[previews.durable_objects.bindings]]
 name = "CHAT_QUOTA"

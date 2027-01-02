@@ -10,11 +10,12 @@ import type { ListeningItem, PlayingContainer, RecentTrack } from "@shared/types
 import type { EnrichmentPatch } from "@shared/track-enrichment";
 
 import { commitRecentlyPlayed, commitRecentTracks } from "./apple-music-recent";
+import { rejectBeatSaberIngestRequest } from "./beatsaber-controller";
 import { watchClockLayout } from "./clock-layout-watch";
 import { cronSlot } from "./cron-heartbeat";
 import { runCronRound } from "./cron-round";
 import { dispatchIngestEffects } from "./ingest-effects";
-import { expireStatusTags, liveRoom } from "./live-platform";
+import { beatSaberRoom, expireStatusTags, liveRoom } from "./live-platform";
 import { backfillLimitHours } from "./limit-history";
 import { lagStatusTags } from "./lag-repurge";
 import { previewWorkerEnabled } from "./preview";
@@ -27,6 +28,13 @@ function transientFailure(error: unknown): boolean {
 }
 
 export class StateCore extends WorkerEntrypoint<Env> implements StateCoreRpc {
+  // 私有 Quest 遥测 WebSocket 升级入口：只接受 ingress 经 Service Binding 转发的 /quest。
+  async fetch(request: Request): Promise<Response> {
+    const rejected = rejectBeatSaberIngestRequest(request);
+    if (rejected) return rejected;
+    return beatSaberRoom(this.env).fetch(new Request("https://beatsaber/ingest", { headers: { Upgrade: "websocket" } }));
+  }
+
   async ready(): Promise<boolean> {
     return true;
   }
