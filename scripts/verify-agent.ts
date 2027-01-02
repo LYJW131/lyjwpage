@@ -7,37 +7,42 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { parseArgs } from "node:util";
 import { JUDGE_SCHEMA, VERIFIER_SCHEMA } from "./verify-action/report.ts";
 import { childEnv, filterGrepOutput, inside, prepareInside, quote, readAllowed, realInside, sandboxed, writeInside } from "./verify-agent/guard.ts";
-import { installOidcAnthropicProvider, loadAnthropicOidcSdk, resolveVerifyAuth } from "./verify-agent/oidc.ts";
+import { resolveVerifyAuth } from "./verify-agent/auth.ts";
+import { DEFAULT_VERIFIER_MODEL, installVertexWifProvider, writePiVertexModelsConfig } from "./verify-agent/vertex-wif.ts";
 import { PLAYBOOK } from "./verify-agent/playbook.ts";
 import { claimsTool, compareBaseTool, docsSyncTool, prDiffTool, runTestsTool, type Claim } from "./verify-agent/tools.ts";
 
 const HELP = `用法：node scripts/verify-agent.ts --role verifier|judge --prompt-file FILE [选项]
-用 pi（@earendil-works/pi-coding-agent 的 SDK）跑 Verify Action 的验证员 / 判定员。模型走 Anthropic API：
-CI 里走 GitHub OIDC 联合认证（--oidc-request-file + --federation-rule-id / --organization-id），本地可用 --api-key-file 或 ANTHROPIC_API_KEY。
+用 pi（@earendil-works/pi-coding-agent 的 SDK）跑 Verify Action 的验证员 / 判定员。模型默认走 Google Vertex AI：
+CI 里走 GitHub OIDC Workload Identity Federation（--oidc-request-file + --gcp-project-id / --gcp-wif-provider / --gcp-service-account，可选主备双账号自动降级），本地可用 gcloud ADC 或 --api-key-file。
 结构化结果写进 GITHUB_OUTPUT 的 structured_output（没有就打印），用量与耗时写进 usage 与 GITHUB_STEP_SUMMARY。退出码 0 交了结果、1 没交或出错、2 参数错。
 
-  --role verifier|judge      决定结果 schema 与可写目录
-  --prompt-file FILE         任务提示词（verify-action.ts prompt 的输出）；省略时读环境变量 PROMPT
-  --model PROVIDER/ID        默认 anthropic/claude-haiku-5-5；静态钥匙的环境变量按提供方取（ANTHROPIC_API_KEY、DEEPSEEK_API_KEY…）
-  --thinking LEVEL           off|minimal|low|medium|high|xhigh|max，默认 high
-  --out-dir DIR              验证员可写的产物目录（shots/、work/），judge 不写
-  --base REF                 pr_diff 工具比对的目标分支，默认 origin/main
-  --pr N                     pr_view 工具读的 PR；读 GitHub 用 GITHUB_TOKEN（只留在本进程，不进 bash）
-  --timeout-min N            整轮上限，默认 20
-  --transcript FILE          把整轮事件写成 JSONL，复盘用
-  --oidc-request-file FILE   从文件读 GitHub OIDC 请求凭据（{"url","token"}）并删掉文件（CI 走 OIDC 时必须这样传）
-  --federation-rule-id ID    Anthropic Workload Identity Federation 规则 ID（可由 ANTHROPIC_FEDERATION_RULE_ID 提供）
-  --organization-id ID       Anthropic 组织 ID（可由 ANTHROPIC_ORGANIZATION_ID 提供）
-  --service-account-id ID    Anthropic 服务账号 ID（可选，可由 ANTHROPIC_SERVICE_ACCOUNT_ID 提供）
-  --workspace-id ID          Anthropic 工作空间 ID（可选，可由 ANTHROPIC_WORKSPACE_ID 提供）
-  --api-key-file FILE        从文件读静态 API 钥匙并删掉文件；本地可用 ANTHROPIC_API_KEY（不走 OIDC 时）
-  --github-token-file FILE   同上，给 pr_view 的 GitHub 令牌；本地可用 GITHUB_TOKEN
-  --pi-sdk DIR               装了 pi SDK 的 node_modules 目录；默认依次试 PI_SDK_DIR（npm install --prefix 的目录）、npm 全局目录`;
+  --role verifier|judge           决定结果 schema 与可写目录
+  --prompt-file FILE              任务提示词（verify-action.ts prompt 的输出）；省略时读环境变量 PROMPT
+  --model PROVIDER/ID             默认 ${DEFAULT_VERIFIER_MODEL}；静态钥匙的环境变量按提供方取（GOOGLE_CLOUD_API_KEY、ANTHROPIC_API_KEY…）
+  --thinking LEVEL                off|minimal|low|medium|high|xhigh|max，默认 high
+  --out-dir DIR                   验证员可写的产物目录（shots/、work/），judge 不写
+  --base REF                      pr_diff 工具比对的目标分支，默认 origin/main
+  --pr N                          pr_view 工具读的 PR；读 GitHub 用 GITHUB_TOKEN（只留在本进程，不进 bash）
+  --timeout-min N                 整轮上限，默认 20
+  --transcript FILE               把整轮事件写成 JSONL，复盘用
+  --oidc-request-file FILE        从文件读 GitHub OIDC 请求凭据（{"url","token"}）并删掉文件（CI 走 WIF 时必须这样传）
+  --gcp-project-id ID             主 GCP 项目 ID（可由 GCP_PROJECT_ID / GOOGLE_CLOUD_PROJECT 提供）
+  --gcp-location LOC              主 Vertex 区域，默认 global（可由 GCP_LOCATION / GOOGLE_CLOUD_LOCATION 提供）
+  --gcp-wif-provider PATH         主 Workload Identity Provider 全路径（可由 GCP_WIF_PROVIDER 提供）
+  --gcp-service-account EMAIL     主服务账号邮箱（可由 GCP_SERVICE_ACCOUNT 提供）
+  --gcp-fallback-project-id ID    备用 GCP 项目 ID（可选，429/503/529 自动降级，可由 GCP_FALLBACK_PROJECT_ID 提供）
+  --gcp-fallback-location LOC     备用 Vertex 区域（可选，默认跟随主区域，可由 GCP_FALLBACK_LOCATION 提供）
+  --gcp-fallback-wif-provider P   备用 Workload Identity Provider 全路径（可由 GCP_FALLBACK_WIF_PROVIDER 提供）
+  --gcp-fallback-service-account  备用服务账号邮箱（可由 GCP_FALLBACK_SERVICE_ACCOUNT 提供）
+  --api-key-file FILE             从文件读静态 API 钥匙并删掉文件；本地可用对应环境变量（不走 WIF 时）
+  --github-token-file FILE        同上，给 pr_view 的 GitHub 令牌；本地可用 GITHUB_TOKEN
+  --pi-sdk DIR                    装了 pi SDK 的 node_modules 目录；默认依次试 PI_SDK_DIR（npm install --prefix 的目录）、npm 全局目录`;
 
 const OPTIONS = {
   role: { type: "string" },
   "prompt-file": { type: "string" },
-  model: { type: "string", default: "anthropic/claude-haiku-5-5" },
+  model: { type: "string", default: DEFAULT_VERIFIER_MODEL },
   thinking: { type: "string", default: "high" },
   "out-dir": { type: "string" },
   base: { type: "string", default: "origin/main" },
@@ -46,10 +51,14 @@ const OPTIONS = {
   transcript: { type: "string" },
   "pi-sdk": { type: "string" },
   "oidc-request-file": { type: "string" },
-  "federation-rule-id": { type: "string" },
-  "organization-id": { type: "string" },
-  "service-account-id": { type: "string" },
-  "workspace-id": { type: "string" },
+  "gcp-project-id": { type: "string" },
+  "gcp-location": { type: "string" },
+  "gcp-wif-provider": { type: "string" },
+  "gcp-service-account": { type: "string" },
+  "gcp-fallback-project-id": { type: "string" },
+  "gcp-fallback-location": { type: "string" },
+  "gcp-fallback-wif-provider": { type: "string" },
+  "gcp-fallback-service-account": { type: "string" },
   "api-key-file": { type: "string" },
   "github-token-file": { type: "string" },
   help: { type: "boolean" },
@@ -90,16 +99,20 @@ if (!(timeoutMin > 0)) {
   process.exit(2);
 }
 
-const [provider, modelId] = values.model.includes("/") ? [values.model.slice(0, values.model.indexOf("/")), values.model.slice(values.model.indexOf("/") + 1)] : ["anthropic", values.model];
-const { oidc: oidcConfig, apiKey, githubToken } = (() => {
+const [provider, modelId] = values.model.includes("/") ? [values.model.slice(0, values.model.indexOf("/")), values.model.slice(values.model.indexOf("/") + 1)] : ["google-vertex", values.model];
+const { vertexWif, apiKey, githubToken } = (() => {
   try {
     return resolveVerifyAuth({
       provider,
       oidcRequestFile: values["oidc-request-file"],
-      federationRuleId: values["federation-rule-id"],
-      organizationId: values["organization-id"],
-      serviceAccountId: values["service-account-id"],
-      workspaceId: values["workspace-id"],
+      gcpProjectId: values["gcp-project-id"],
+      gcpLocation: values["gcp-location"],
+      gcpWifProvider: values["gcp-wif-provider"],
+      gcpServiceAccount: values["gcp-service-account"],
+      gcpFallbackProjectId: values["gcp-fallback-project-id"],
+      gcpFallbackLocation: values["gcp-fallback-location"],
+      gcpFallbackWifProvider: values["gcp-fallback-wif-provider"],
+      gcpFallbackServiceAccount: values["gcp-fallback-service-account"],
       apiKeyFile: values["api-key-file"],
       githubTokenFile: values["github-token-file"],
     });
@@ -138,11 +151,11 @@ const piPaths: { resolveToCwd: (file: string, cwd: string) => string; resolveRea
 );
 const { createAgentSession, createBashToolDefinition, createWriteToolDefinition, DefaultResourceLoader, ModelRuntime, SessionManager, SettingsManager } = sdk;
 
-const modelRuntime = await ModelRuntime.create({ authPath: path.join(piStateDir, "auth.json"), modelsPath: path.join(piStateDir, "models.json") });
-if (oidcConfig) {
-  const oidcSdk = await loadAnthropicOidcSdk(sdkDir);
-  installOidcAnthropicProvider(modelRuntime, oidcConfig, oidcSdk);
-} else {
+const modelsPath = path.join(piStateDir, "models.json");
+writePiVertexModelsConfig(modelsPath);
+const modelRuntime = await ModelRuntime.create({ authPath: path.join(piStateDir, "auth.json"), modelsPath });
+const vertexState = vertexWif ? installVertexWifProvider(modelRuntime, vertexWif).state : null;
+if (!vertexWif) {
   await modelRuntime.setRuntimeApiKey(provider, apiKey!);
 }
 const model = modelRuntime.getModel(provider, modelId);
@@ -248,7 +261,13 @@ const resourceLoader = new DefaultResourceLoader({
       factory: (pi: { on: (event: string, handler: (event: { toolName: string; input: Record<string, unknown>; content?: { type: string; text?: string }[] }) => unknown) => void }) => {
         pi.on("before_provider_request", (event) => {
           const payload = (event as unknown as { payload?: Record<string, unknown> }).payload ?? {};
-          effortSent ??= JSON.stringify({ reasoning_effort: payload.reasoning_effort, thinking: payload.thinking, output_config: payload.output_config });
+          const config = payload.config as Record<string, unknown> | undefined;
+          effortSent ??= JSON.stringify({
+            reasoning_effort: payload.reasoning_effort,
+            thinking: payload.thinking,
+            output_config: payload.output_config,
+            thinkingConfig: config?.thinkingConfig,
+          });
           return undefined;
         });
         pi.on("tool_result", (event) => {
@@ -340,6 +359,7 @@ if (transcript) await new Promise<void>((resolve) => transcript.end(resolve));
 fs.rmSync(tmpDir, { recursive: true, force: true });
 fs.rmSync(piStateDir, { recursive: true, force: true });
 
+const gcp = vertexState?.();
 const usage = {
   model: `${provider}/${modelId}`,
   thinking: values.thinking,
@@ -351,11 +371,14 @@ const usage = {
   sandbox: bwrap ? "bwrap" : "none",
   submitted: report !== null,
   effortSent,
+  ...(gcp ? { gcpProject: gcp.activeProject, usedFallbackGcp: gcp.usedFallback, gcpFailovers: gcp.failovers } : {}),
 };
 console.error(JSON.stringify(usage));
 setOutput("usage", JSON.stringify(usage));
-if (process.env.GITHUB_STEP_SUMMARY)
-  fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, `### pi ${role}\n\n${usage.model}（thinking ${usage.thinking}）：${usage.minutes} 分钟，${usage.toolCalls} 次工具调用，$${usage.costUsd}\n`);
+if (process.env.GITHUB_STEP_SUMMARY) {
+  const gcpNote = gcp ? `，GCP ${gcp.activeProject}${gcp.usedFallback ? `（已降级，切换 ${gcp.failovers} 次）` : ""}` : "";
+  fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, `### pi ${role}\n\n${usage.model}（thinking ${usage.thinking}）：${usage.minutes} 分钟，${usage.toolCalls} 次工具调用，$${usage.costUsd}${gcpNote}\n`);
+}
 if (report) setOutput("structured_output", JSON.stringify(report));
 if (error) console.error(error);
 process.exit(report ? 0 : 1);
