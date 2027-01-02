@@ -1,10 +1,7 @@
-import { BEAT_SABER_COVER_URL, BEAT_SABER_SONG_COVER_PREFIX, type QuestPlaying } from "@shared/quest";
-
-const SONG_COVER_HASH = /^[0-9a-f]{32}$/;
+import { BEAT_SABER_COVER_URL, BEAT_SABER_SONG_COVER_PREFIX, parseBeatSaberCoverToken, type QuestPlaying } from "@shared/quest";
 
 export function isBeatSaberSongCoverUrl(url: string | null | undefined): boolean {
-  if (!url || !url.startsWith(BEAT_SABER_SONG_COVER_PREFIX)) return false;
-  return SONG_COVER_HASH.test(url.slice(BEAT_SABER_SONG_COVER_PREFIX.length));
+  return parseBeatSaberCoverToken(url ?? "") !== null;
 }
 
 export function questCoverCandidates(largeImageUrl: string | null | undefined): readonly string[] {
@@ -12,10 +9,6 @@ export function questCoverCandidates(largeImageUrl: string | null | undefined): 
   if (isBeatSaberSongCoverUrl(largeImageUrl)) return [largeImageUrl, BEAT_SABER_COVER_URL];
   if (largeImageUrl.startsWith(BEAT_SABER_SONG_COVER_PREFIX)) return [BEAT_SABER_COVER_URL];
   return [largeImageUrl];
-}
-
-export function questCoverCandidateAt(largeImageUrl: string | null | undefined, step: number): string | null {
-  return questCoverCandidates(largeImageUrl)[step] ?? null;
 }
 
 export function formatQuestDifficulty(state: string | null | undefined): string | null {
@@ -32,7 +25,6 @@ export type QuestNowDisplay = {
   title: string;
   songTitle: string | null;
   difficulty: string | null;
-  desktopDetail: string | null;
   coverCandidates: readonly string[];
 };
 
@@ -43,7 +35,6 @@ export function questNowDisplay(playing: Pick<QuestPlaying, "name" | "details" |
     title: playing.name,
     songTitle,
     difficulty,
-    desktopDetail: [songTitle, difficulty].filter(Boolean).join(" · ") || null,
     coverCandidates: questCoverCandidates(playing.largeImageUrl),
   };
 }

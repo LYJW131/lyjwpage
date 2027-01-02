@@ -12,7 +12,6 @@ import { useStatus } from "@/hooks/use-status";
 import {
   isBrokenRenderedImage,
   questCoverAlt,
-  questCoverCandidateAt,
   questNowDisplay,
 } from "@/lib/quest-now-display";
 import { STATUS_VIEWS } from "@shared/status-views";
@@ -22,20 +21,20 @@ import type { QuestNow } from "@shared/quest";
 const NOW_REFRESH_MS = 60_000;
 
 function QuestCover({
-  sourceUrl,
+  candidates,
   songTitle,
   gameName,
 }: {
-  sourceUrl: string | null;
+  candidates: readonly string[];
   songTitle: string | null;
   gameName: string;
 }) {
   const [step, setStep] = useState(0);
   const coverRef = useRef<HTMLDivElement>(null);
-  const coverSrc = questCoverCandidateAt(sourceUrl, step);
+  const coverSrc = candidates[step];
 
   const advance = (failedSrc: string) => {
-    setStep((current) => (questCoverCandidateAt(sourceUrl, current) === failedSrc ? current + 1 : current));
+    setStep((current) => (candidates[current] === failedSrc ? current + 1 : current));
   };
 
   // SSR 阶段封面可能在水合前已加载失败，React 不会重放 error 事件，挂载后主动补查并推进回退链。
@@ -43,9 +42,9 @@ function QuestCover({
     if (!coverSrc) return;
     const img = coverRef.current?.querySelector("img");
     if (isBrokenRenderedImage(img, coverSrc)) {
-      setStep((current) => (questCoverCandidateAt(sourceUrl, current) === coverSrc ? current + 1 : current));
+      setStep((current) => (candidates[current] === coverSrc ? current + 1 : current));
     }
-  }, [sourceUrl, coverSrc]);
+  }, [candidates, coverSrc]);
 
   if (!coverSrc) return <MetaMono size={24} aria-hidden />;
 
@@ -80,7 +79,7 @@ export function QuestNowCard({ nowFallback }: { nowFallback: StatusResponse<Ques
             cover={
               <QuestCover
                 key={playing.largeImageUrl ?? "none"}
-                sourceUrl={playing.largeImageUrl}
+                candidates={display.coverCandidates}
                 songTitle={display.songTitle}
                 gameName={display.title}
               />

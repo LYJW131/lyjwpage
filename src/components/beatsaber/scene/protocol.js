@@ -1,62 +1,26 @@
+import {
+  BINARY_KIND_POSE_BATCH, BINARY_KIND_POSE_CATCHUP, LIVE_PROTOCOL_VERSION,
+  decodePoseBatch as decodeBatch, sanitizeCoverDataUrl,
+} from '@shared/beatsaber-protocol';
 import { withChartBombs } from './bombs.js';
 import { buildChainLayout } from './chains.js';
 
-export const LIVE_PROTOCOL_VERSION = 2;
-export const FRAME_STRIDE = 23; // [t, fps, head(7), left(7), right(7)]
-export const BINARY_FRAME_MAGIC = 0x42534c56; // "BSLV" little-endian
-export const BINARY_HEADER_BYTES = 28;
-export const BINARY_KIND_POSE_BATCH = 1;
-export const BINARY_KIND_POSE_CATCHUP = 2;
-export const MAX_COVER_DATA_URL_BYTES = 96 * 1024;
+export {
+  LIVE_PROTOCOL_VERSION, FRAME_STRIDE, BINARY_FRAME_MAGIC, BINARY_HEADER_BYTES,
+  BINARY_KIND_POSE_BATCH, BINARY_KIND_POSE_CATCHUP, MAX_COVER_DATA_URL_BYTES,
+} from '@shared/beatsaber-protocol';
 
-const JPEG_DATA_URL_RE = /^data:image\/jpeg;base64,[A-Za-z0-9+/]+={0,2}$/;
-
-// Decode a v2 binary pose batch safely regardless of TypedArray byteOffset alignment.
 export function decodePoseBatch(raw) {
-  let u8;
-  if (raw instanceof Uint8Array) u8 = raw;
-  else if (raw instanceof ArrayBuffer) u8 = new Uint8Array(raw);
-  else if (ArrayBuffer.isView(raw)) u8 = new Uint8Array(raw.buffer, raw.byteOffset, raw.byteLength);
-  else return null;
-
-  if (u8.byteLength < BINARY_HEADER_BYTES) return null;
-  const view = new DataView(u8.buffer, u8.byteOffset, u8.byteLength);
-  if (view.getUint32(0, true) !== BINARY_FRAME_MAGIC) return null;
-
-  const version = view.getUint8(4);
-  if (version !== LIVE_PROTOCOL_VERSION) return null;
-  const kind = view.getUint8(5);
-  if (kind !== BINARY_KIND_POSE_BATCH && kind !== BINARY_KIND_POSE_CATCHUP) return null;
-
-  const frameCount = view.getUint16(6, true);
-  const seq = view.getUint32(8, true);
-  const tStart = view.getFloat32(12, true);
-  const tEnd = view.getFloat32(16, true);
-  const sentAtMs = view.getFloat64(20, true);
-
-  const floatCount = frameCount * FRAME_STRIDE;
-  const expectedBytes = BINARY_HEADER_BYTES + floatCount * 4;
-  if (u8.byteLength < expectedBytes) return null;
-
-  let frames;
-  const payloadOffset = u8.byteOffset + BINARY_HEADER_BYTES;
-  if (payloadOffset % 4 === 0) {
-    frames = new Float32Array(u8.buffer, payloadOffset, floatCount);
-  } else {
-    frames = new Float32Array(floatCount);
-    for (let i = 0; i < floatCount; i++) {
-      frames[i] = view.getFloat32(BINARY_HEADER_BYTES + i * 4, true);
-    }
-  }
-
-  return { version, kind, frameCount, seq, tStart, tEnd, sentAtMs, frames };
+  if (!(raw instanceof ArrayBuffer) && !ArrayBuffer.isView(raw)) return null;
+  const bytes = ArrayBuffer.isView(raw) ? new Uint8Array(raw.buffer, raw.byteOffset, raw.byteLength) : raw;
+  const batch = decodeBatch(bytes);
+  if (!batch || batch.version !== LIVE_PROTOCOL_VERSION) return null;
+  if (batch.kind !== BINARY_KIND_POSE_BATCH && batch.kind !== BINARY_KIND_POSE_CATCHUP) return null;
+  return batch;
 }
 
 export function validateCoverDataUrl(value) {
-  if (typeof value !== 'string') return null;
-  if (value.length === 0 || value.length > MAX_COVER_DATA_URL_BYTES) return null;
-  if (!JPEG_DATA_URL_RE.test(value)) return null;
-  return value;
+  return sanitizeCoverDataUrl(value) ?? null;
 }
 
 export function resolveSocketUrl(socketUrl, baseHref) {

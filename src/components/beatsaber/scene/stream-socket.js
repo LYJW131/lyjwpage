@@ -4,7 +4,7 @@ import { resolveSocketUrl } from './protocol.js';
 const PING_INTERVAL_MS = 5000;
 const MAX_BACKOFF_MS = 4000;
 const BASE_BACKOFF_MS = 600;
-const ERROR_NOTIFY_AFTER_FAILURES = 3;
+export const OFFLINE_AFTER_FAILURES = 3;
 
 export class LiveSocketTransport {
   constructor(opts = {}) {
@@ -20,12 +20,12 @@ export class LiveSocketTransport {
     this.onError = opts.onError ?? (() => {});
 
     this.state = 'closed';
+    this.consecutiveFailures = 0;
     this._ws = null;
     this._detachWs = null;
     this._pingTimer = null;
     this._reconnectTimer = null;
     this._reconnectAttempt = 0;
-    this._consecutiveFailures = 0;
     this._openedAtLeastOnce = false;
     this._resolvedUrl = null;
     this._disposed = false;
@@ -75,8 +75,8 @@ export class LiveSocketTransport {
     this._clearTimers();
     this._closeCurrentSocket();
 
-    this.state = this._openedAtLeastOnce ? 'reconnecting' : 'connecting';
-    this.onStateChange(this.state);
+    this.state = this._openedAtLeastOnce || this.consecutiveFailures > 0 ? 'reconnecting' : 'connecting';
+    this.onStateChange(this.state, this.consecutiveFailures);
 
     let ws;
     try {
@@ -102,10 +102,10 @@ export class LiveSocketTransport {
       this.state = 'open';
       this._openedAtLeastOnce = true;
       this._reconnectAttempt = 0;
-      this._consecutiveFailures = 0;
+      this.consecutiveFailures = 0;
       sendPing();
       this._pingTimer = this.setIntervalFn(sendPing, PING_INTERVAL_MS);
-      this.onStateChange(this.state);
+      this.onStateChange(this.state, 0);
     };
 
     const onMessage = (ev) => {
@@ -135,11 +135,10 @@ export class LiveSocketTransport {
       this._ws = null;
       this._clearTimers();
       this.state = 'reconnecting';
-      this._consecutiveFailures++;
-      if (this._consecutiveFailures === ERROR_NOTIFY_AFTER_FAILURES) {
-        this.onError('Unable to connect to the live stream. Retrying...');
-      }
-      this.onStateChange(this.state);
+      this.consecutiveFailures++;
+      // Transient disconnects stay on the stream's reconnecting/offline status rather than
+      // triggering the fatal full-screen React error overlay, so auto-recovery clears cleanly.
+      this.onStateChange(this.state, this.consecutiveFailures);
       const delayMs = Math.min(MAX_BACKOFF_MS, BASE_BACKOFF_MS * Math.pow(1.6, this._reconnectAttempt++));
       this._reconnectTimer = this.setTimeoutFn(() => {
         this._reconnectTimer = null;
@@ -161,6 +160,7 @@ export class LiveSocketTransport {
     this._disposed = true;
     this._clearTimers();
     this._closeCurrentSocket();
+    this.consecutiveFailures = 0;
     this.state = 'closed';
   }
 }

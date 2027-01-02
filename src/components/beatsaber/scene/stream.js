@@ -5,7 +5,7 @@ import {
   decodePoseBatch,
   extractChartData,
 } from './protocol.js';
-import { LiveSocketTransport } from './stream-socket.js';
+import { LiveSocketTransport, OFFLINE_AFTER_FAILURES } from './stream-socket.js';
 
 export const DEFAULT_TARGET_LAG_SEC = 0.6;
 
@@ -25,6 +25,7 @@ export class LiveStreamState {
 
     this.status = 'idle';
     this.wsState = 'closed';
+    this.wsFailures = 0;
     this.session = null;
     this.chartData = extractChartData(null);
     this.stats = {
@@ -80,12 +81,30 @@ export class LiveStreamState {
       clearIntervalFn: opts.clearIntervalFn,
       onBinary: (buf) => this.handleBinaryPoseBatch(buf),
       onText: (text) => this.handleJsonMessage(text),
-      onStateChange: (state) => {
+      onStateChange: (state, failures = 0) => {
         this.wsState = state;
-        this.callbacks.onConnectionChange?.(state);
+        this.wsFailures = failures;
+        this.callbacks.onConnectionChange?.(state, failures);
       },
       onError: (msg) => this.callbacks.onError?.(msg),
     });
+  }
+
+  get isStreamOffline() {
+    return this.wsState === 'reconnecting' && this.wsFailures >= OFFLINE_AFTER_FAILURES;
+  }
+
+  getStaticHudState() {
+    if (!this.session) return null;
+    if (this.status !== 'ended' && this.status !== 'paused') return null;
+    const durationSec = this.session.song?.durationSec || 0;
+    if (this.status === 'paused') {
+      const time = this.pausedAtSongTime ?? (this.hasPlayhead ? this.playhead : this.latestSongTime);
+      return { time, durationSec, finalScore: null };
+    }
+    const settled = this.endedSettled || this.frameCount === 0;
+    const time = this.hasPlayhead && !settled ? this.playhead : this.latestSongTime;
+    return { time, durationSec, finalScore: settled ? this.finalScore : null };
   }
 
   connect(socketUrl) {
@@ -416,14 +435,27 @@ export class LiveStreamState {
       if (!this.session || ev.sessionId !== this.session.sessionId) return;
       this.status = data.status || (ev.type === 'pause' ? 'paused' : ev.type === 'end' ? 'ended' : 'live');
       if (ev.type === 'pause') {
-        this.pausedAtSongTime = ev.songTime ?? this.playhead;
+        if (Number.isFinite(ev.songTime) && ev.songTime > this.latestSongTime) {
+          this.latestSongTime = ev.songTime;
+        }
+        this.pausedAtSongTime = Number.isFinite(ev.songTime)
+          ? ev.songTime
+          : this.hasPlayhead
+            ? this.playhead
+            : this.latestSongTime;
         this.callbacks.onStateChange?.('pause', ev);
       } else if (ev.type === 'resume') {
+        if (Number.isFinite(ev.songTime) && ev.songTime > this.latestSongTime) {
+          this.latestSongTime = ev.songTime;
+        }
         this.pausedAtSongTime = null;
         this.lastWallMs = this.now();
         this.liveEdgeWallMs = this.now();
         this.callbacks.onStateChange?.('resume', ev);
       } else if (ev.type === 'end') {
+        if (Number.isFinite(ev.songTime) && ev.songTime > this.latestSongTime) {
+          this.latestSongTime = ev.songTime;
+        }
         this.pausedAtSongTime = null;
         this.endReason = ev.reason ?? 'clear';
         this.finalScore = ev.finalScore ?? null;
@@ -519,6 +551,7 @@ export class LiveStreamState {
 
   dispose() {
     this._transport.dispose();
+    this.wsFailures = 0;
     this.wsState = 'closed';
   }
 }

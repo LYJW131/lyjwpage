@@ -163,6 +163,7 @@ export const LiveStageDom = memo(function LiveStageDom() {
             aria-label="Exit to home"
           >
             <LogOut aria-hidden="true" />
+            <span>Exit</span>
           </Link>
         </div>
       </div>

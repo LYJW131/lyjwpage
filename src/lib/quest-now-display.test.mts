@@ -7,7 +7,6 @@ import {
   isBeatSaberSongCoverUrl,
   isBrokenRenderedImage,
   questCoverAlt,
-  questCoverCandidateAt,
   questCoverCandidates,
   questNowDisplay,
 } from "./quest-now-display.ts";
@@ -45,13 +44,13 @@ test("歌曲封面路径校验：仅认同源前缀加 32 位小写 hex 且不�
 
 test("封面回退链：曲目封面失败退回 Beat Saber 游戏封面，再失败退回图标；菜单与缺图直用游戏封面", () => {
   assert.deepEqual(questCoverCandidates(SONG_COVER), [SONG_COVER, BEAT_SABER_COVER_URL]);
-  assert.equal(questCoverCandidateAt(SONG_COVER, 0), SONG_COVER);
-  assert.equal(questCoverCandidateAt(SONG_COVER, 1), BEAT_SABER_COVER_URL);
-  assert.equal(questCoverCandidateAt(SONG_COVER, 2), null);
+  assert.equal(questCoverCandidates(SONG_COVER)[0] ?? null, SONG_COVER);
+  assert.equal(questCoverCandidates(SONG_COVER)[1] ?? null, BEAT_SABER_COVER_URL);
+  assert.equal(questCoverCandidates(SONG_COVER)[2] ?? null, null);
 
   assert.deepEqual(questCoverCandidates(`${SONG_COVER}?bad=1`), [BEAT_SABER_COVER_URL]);
   assert.deepEqual(questCoverCandidates(BEAT_SABER_COVER_URL), [BEAT_SABER_COVER_URL]);
-  assert.equal(questCoverCandidateAt(BEAT_SABER_COVER_URL, 1), null);
+  assert.equal(questCoverCandidates(BEAT_SABER_COVER_URL)[1] ?? null, null);
 
   assert.deepEqual(questCoverCandidates("data:image/webp;base64,AA=="), ["data:image/webp;base64,AA=="]);
   assert.deepEqual(questCoverCandidates(null), []);
@@ -89,7 +88,6 @@ test("Quest 展示投影：打歌、缺图与回菜单/单曲结束状态一致"
       title: "Beat Saber",
       songTitle: "Full Moon Full Life",
       difficulty: "Expert+",
-      desktopDetail: "Full Moon Full Life · Expert+",
       coverCandidates: [SONG_COVER, BEAT_SABER_COVER_URL],
     },
   );
@@ -105,7 +103,6 @@ test("Quest 展示投影：打歌、缺图与回菜单/单曲结束状态一致"
       title: "Beat Saber",
       songTitle: "Hana no Tou",
       difficulty: "Expert",
-      desktopDetail: "Hana no Tou · Expert",
       coverCandidates: [BEAT_SABER_COVER_URL],
     },
   );
@@ -121,7 +118,6 @@ test("Quest 展示投影：打歌、缺图与回菜单/单曲结束状态一致"
       title: "Beat Saber",
       songTitle: null,
       difficulty: null,
-      desktopDetail: null,
       coverCandidates: [BEAT_SABER_COVER_URL],
     },
   );

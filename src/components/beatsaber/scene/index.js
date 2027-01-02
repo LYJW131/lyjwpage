@@ -109,13 +109,19 @@ export function mountScene(host, options) {
       return;
     }
     if (!stream.session) {
-      if (stream.wsState === 'reconnecting') {
+      if (stream.isStreamOffline) {
+        setCenterNotice('Live stream offline \u00b7 Retrying...');
+      } else if (stream.wsState === 'reconnecting') {
         setCenterNotice('Connection lost \u00b7 Reconnecting...');
       } else if (stream.wsState === 'open') {
         setCenterNotice(null);
       } else {
         setCenterNotice('Connecting to live stream...');
       }
+      return;
+    }
+    if (stream.isStreamOffline) {
+      setCenterNotice('Live stream offline \u00b7 Reconnecting...');
       return;
     }
     if (stream.wsState === 'reconnecting') {
@@ -133,9 +139,20 @@ export function mountScene(host, options) {
 
     if (elStatusText) {
       elStatusText.classList.remove('idle', 'live', 'paused', 'ended');
-      elStatusText.classList.add(st);
-      elStatusText.textContent =
-        st === 'live' ? 'LIVE' : st === 'paused' ? 'PAUSED' : st === 'ended' ? 'ENDED' : 'Waiting for a song';
+      if (stream.isStreamOffline) {
+        elStatusText.classList.add('idle');
+        elStatusText.textContent = 'OFFLINE';
+      } else if (stream.wsState === 'reconnecting') {
+        elStatusText.classList.add('paused');
+        elStatusText.textContent = 'RECONNECTING';
+      } else if (!s && stream.wsState === 'connecting') {
+        elStatusText.classList.add('idle');
+        elStatusText.textContent = 'Connecting';
+      } else {
+        elStatusText.classList.add(st);
+        elStatusText.textContent =
+          st === 'live' ? 'LIVE' : st === 'paused' ? 'PAUSED' : st === 'ended' ? 'ENDED' : 'Waiting for a song';
+      }
     }
 
     const viewers = stream.stats.viewers || 1;
@@ -143,7 +160,9 @@ export function mountScene(host, options) {
 
     if (!s) {
       if (elStreamMeta) {
-        if (stream.wsState === 'reconnecting') {
+        if (stream.isStreamOffline) {
+          elStreamMeta.textContent = 'Unable to reach live stream \u00b7 Retrying...';
+        } else if (stream.wsState === 'reconnecting') {
           elStreamMeta.textContent = 'Reconnecting to live stream...';
         } else if (stream.wsState === 'open') {
           elStreamMeta.textContent = `${viewerLabel} \u00b7 Waiting for Quest`;
@@ -162,8 +181,20 @@ export function mountScene(host, options) {
           ? `${(lagMs / 1000).toFixed(2)}s`
           : `${lagMs}ms`
         : '\u2014';
-      const prefix = stream.wsState === 'reconnecting' ? 'Reconnecting \u00b7 ' : '';
+      const prefix = stream.isStreamOffline
+        ? 'Offline \u00b7 Retrying \u00b7 '
+        : stream.wsState === 'reconnecting'
+          ? 'Reconnecting \u00b7 '
+          : '';
       elStreamMeta.textContent = `${prefix}Live WS \u00b7 ${lagText} lag \u00b7 ${kbps} KB/s \u00b7 ${viewerLabel}`;
+    }
+  }
+
+  function syncStaticHud() {
+    if (disposed || stream.frameCount > 0) return;
+    const staticHud = stream.getStaticHudState();
+    if (staticHud) {
+      hud.render(staticHud.time, 0, staticHud.durationSec, staticHud.finalScore);
     }
   }
 
@@ -215,6 +246,7 @@ export function mountScene(host, options) {
       onStatusUpdate: () => {
         syncNotice();
         updateHeaderUI();
+        syncStaticHud();
       },
     },
   });

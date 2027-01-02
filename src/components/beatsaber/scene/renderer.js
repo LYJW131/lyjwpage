@@ -307,7 +307,7 @@ export class BeatSaberRenderer {
         ['r', this.colorRight],
       ]) {
         const bright = color.clone().lerp(new THREE.Color(0xffffff), 0.065);
-        this.host.style.setProperty('--accent-' + key, '#' + bright.getHexString());
+        this.host.style.setProperty('--bs-accent-' + key, '#' + bright.getHexString());
       }
     }
   }
@@ -352,6 +352,10 @@ export class BeatSaberRenderer {
       const nowSec = stream.now() * 0.001;
       this.stage.update(nowSec, nowSec * 2, [], dtWall);
       this.scene.updateMatrixWorld();
+      const staticHud = stream.getStaticHudState?.();
+      if (staticHud) {
+        hud.render(staticHud.time, 0, staticHud.durationSec, staticHud.finalScore);
+      }
       return;
     }
 
@@ -456,8 +460,8 @@ export class BeatSaberRenderer {
     canvas.remove();
 
     if (this.host?.style) {
-      this.host.style.removeProperty('--accent-l');
-      this.host.style.removeProperty('--accent-r');
+      this.host.style.removeProperty('--bs-accent-l');
+      this.host.style.removeProperty('--bs-accent-r');
     }
   }
 }

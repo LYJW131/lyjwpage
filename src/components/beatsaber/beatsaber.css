@@ -602,10 +602,31 @@
   font-weight: 580;
 }
 
-.bs-host #btn-clean,
-.bs-host .bs-exit-btn {
+.bs-host #btn-clean {
   width: 34px;
   padding: 0;
+}
+
+.bs-host .bs-exit-btn {
+  padding: 0 11px;
+  gap: 5px;
+}
+
+.bs-stage-modal {
+  color-scheme: dark;
+}
+
+.bs-stage-modal-backdrop {
+  background: color-mix(in oklab, var(--background) 84%, transparent);
+}
+
+.bs-stage-modal-confirm {
+  background: color-mix(in oklab, var(--signal-blue) 22%, var(--surface));
+  color: var(--foreground);
+}
+
+.bs-stage-modal-confirm:hover {
+  background: color-mix(in oklab, var(--signal-blue) 32%, var(--surface));
 }
 
 .bs-host .pill-sep {
@@ -695,12 +716,13 @@
     right: var(--edge);
     width: auto;
     display: flex;
-    gap: 7vw;
+    gap: 12px;
   }
 
   .bs-host .hand {
     grid-template-columns: 72px 1fr;
-    width: 46.5%;
+    flex: 1 1 0;
+    min-width: 0;
     height: 32px;
   }
 
@@ -738,8 +760,8 @@
   }
 
   .bs-host #dock-wrap {
-    width: min(358px, calc(100% - 16px));
-    max-width: calc(100% - 16px);
+    width: min(363px, calc(100% - 12px));
+    max-width: calc(100% - 12px);
   }
 
   .bs-host #dock {
@@ -757,7 +779,8 @@
 
   .bs-host #cam-group button {
     flex: 1 1 auto;
-    height: 34px;
+    min-height: 40px;
+    height: 40px;
     padding: 0 6px;
     font-size: 11px;
   }
@@ -769,19 +792,46 @@
   .bs-host #btn-sfx,
   .bs-host #btn-debris {
     min-width: 0;
-    height: 34px;
+    min-height: 40px;
+    height: 40px;
     padding: 0 10px;
     font-size: 11.5px;
   }
 
-  .bs-host #btn-clean,
+  .bs-host #btn-clean {
+    width: 40px;
+    height: 40px;
+  }
+
   .bs-host .bs-exit-btn {
-    width: 34px;
-    height: 34px;
+    min-height: 40px;
+    height: 40px;
+    padding: 0 10px;
+    font-size: 11.5px;
   }
 
   .bs-host #alert-pill {
     top: 21%;
+  }
+}
+
+@media (max-width: 359px) {
+  .bs-host #cam-group {
+    flex-wrap: wrap;
+    justify-content: center;
+    border-radius: 16px;
+  }
+
+  .bs-host #cam-group button {
+    padding: 0 5px;
+    font-size: 10.5px;
+  }
+
+  .bs-host #btn-sfx,
+  .bs-host #btn-debris,
+  .bs-host .bs-exit-btn {
+    padding: 0 8px;
+    font-size: 11px;
   }
 }
 

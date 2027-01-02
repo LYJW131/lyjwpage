@@ -43,7 +43,7 @@ export function NowGameRow({
             <div className="min-w-0 truncate text-lg font-semibold leading-tight" title={title}>
               {title}
             </div>
-            <span className="shrink-0 whitespace-nowrap text-xs leading-tight text-muted-foreground sm:hidden">
+            <span className="max-w-1/2 shrink-0 truncate text-xs leading-tight text-muted-foreground sm:hidden" title={titleMeta}>
               {titleMeta}
             </span>
           </div>
