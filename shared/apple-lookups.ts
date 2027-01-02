@@ -10,6 +10,7 @@ import {
   resolveCatalogSongs,
   type CatalogTrack,
 } from "@shared/apple-catalog";
+import { readPrefetchKey, type PrefetchKeyPayload } from "@shared/apple-music-auth";
 import { CATALOG_PATH, LYRICS_PATH, MOTION_ARTWORK_PATH } from "@shared/apple-music-paths";
 import { lyricsTtlMs, resolveLyrics } from "@shared/lyrics";
 import type { LyricsResult } from "@shared/lyrics-ttml";
@@ -20,7 +21,7 @@ import type { ListeningItem } from "@shared/types";
 export type LyricsResponse = LyricsResult & { songId: string | null };
 export type MotionResponse = MotionResult & { link: string | null };
 export type CatalogResponse =
-  | { tracks: CatalogTrack[]; error?: string }
+  | { tracks: CatalogTrack[]; prefetchKey?: PrefetchKeyPayload; error?: string }
   | { album: ListeningItem | null; error?: string };
 
 export type AppleLookup = {
@@ -94,8 +95,15 @@ const catalog: AppleLookup = {
         if (!isValidNumericCatalogId(id)) {
           return jsonResponse({ tracks: [], error: "Missing or invalid album id" }, 400);
         }
-        const tracks = await resolveCatalogAlbumTracks(id, sf);
-        return jsonResponse({ tracks }, 200, Math.round(catalogTtlMs(tracks.length > 0) / 1000));
+        const [tracks, prefetchKey] = await Promise.all([
+          resolveCatalogAlbumTracks(id, sf),
+          readPrefetchKey().catch(() => null),
+        ]);
+        return jsonResponse(
+          { tracks, ...(tracks.length > 0 && prefetchKey ? { prefetchKey } : {}) },
+          200,
+          Math.round(catalogTtlMs(tracks.length > 0) / 1000),
+        );
       }
 
       if (kind === "playlist") {
@@ -103,8 +111,15 @@ const catalog: AppleLookup = {
         if (!isValidPlaylistCatalogId(id)) {
           return jsonResponse({ tracks: [], error: "Missing or invalid playlist id" }, 400);
         }
-        const tracks = await resolveCatalogPlaylistTracks(id, sf);
-        return jsonResponse({ tracks }, 200, Math.round(catalogTtlMs(tracks.length > 0) / 1000));
+        const [tracks, prefetchKey] = await Promise.all([
+          resolveCatalogPlaylistTracks(id, sf),
+          readPrefetchKey().catch(() => null),
+        ]);
+        return jsonResponse(
+          { tracks, ...(tracks.length > 0 && prefetchKey ? { prefetchKey } : {}) },
+          200,
+          Math.round(catalogTtlMs(tracks.length > 0) / 1000),
+        );
       }
 
       if (kind === "songs") {
@@ -116,8 +131,15 @@ const catalog: AppleLookup = {
         if (ids.length === 0 || ids.length > MAX_BATCH_SONGS || !ids.every(isValidNumericCatalogId)) {
           return jsonResponse({ tracks: [], error: "Missing or invalid song ids" }, 400);
         }
-        const tracks = await resolveCatalogSongs(ids, sf);
-        return jsonResponse({ tracks }, 200, Math.round(catalogTtlMs(tracks.length > 0) / 1000));
+        const [tracks, prefetchKey] = await Promise.all([
+          resolveCatalogSongs(ids, sf),
+          readPrefetchKey().catch(() => null),
+        ]);
+        return jsonResponse(
+          { tracks, ...(tracks.length > 0 && prefetchKey ? { prefetchKey } : {}) },
+          200,
+          Math.round(catalogTtlMs(tracks.length > 0) / 1000),
+        );
       }
 
       if (kind === "song-album") {

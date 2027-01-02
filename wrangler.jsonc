@@ -37,8 +37,8 @@
   "ratelimits": [
     { "name": "RELAY_LIMIT", "namespace_id": "13105", "simple": { "limit": 20, "period": 60 } },
     { "name": "APPLE_LOOKUP_LIMIT", "namespace_id": "13106", "simple": { "limit": 60, "period": 60 } },
-    { "name": "PLAYER_KEY_BURST_LIMIT", "namespace_id": "13107", "simple": { "limit": 4, "period": 10 } },
-    { "name": "PLAYER_KEY_MINUTE_LIMIT", "namespace_id": "13108", "simple": { "limit": 12, "period": 60 } }
+    { "name": "PLAYER_KEY_BURST_LIMIT", "namespace_id": "13107", "simple": { "limit": 20, "period": 10 } },
+    { "name": "PLAYER_KEY_MINUTE_LIMIT", "namespace_id": "13108", "simple": { "limit": 60, "period": 60 } }
   ],
   "upload_source_maps": true,
   "observability": {

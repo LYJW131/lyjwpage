@@ -17,6 +17,9 @@ export type TrackEnrichment = {
   hasLyrics: boolean;
   upcomingSongIds: string[];
   motion: TrackMotion | null;
+  enhancedHls?: string | null;
+  storefront?: string | null;
+  upcomingEnhancedHls?: Record<string, string>;
 };
 
 // 写入路径每段各自限时，上报器在等回执。目录查询最多串行 4 次 Apple 请求（3 个搜索词 + 1 次单曲详情）；
@@ -93,6 +96,11 @@ async function enrich(
   ]);
   const lookup: TrackLookup = found ?? trackLookupFallback(music);
   const motion = lookup.songId ? await resolveMotion(lookup.link, music.title, budget.motionMs) : null;
+  const upcomingEnhancedHls: Record<string, string> = {};
+  for (const hit of ahead) {
+    if (hit?.songId && hit.enhancedHls) upcomingEnhancedHls[hit.songId] = hit.enhancedHls;
+  }
+  const hasUpcomingHls = Object.keys(upcomingEnhancedHls).length > 0;
   return {
     enrichment: {
       trackKey: trackKeyOf(music),
@@ -103,6 +111,9 @@ async function enrich(
       hasLyrics: lookup.hasLyrics,
       upcomingSongIds: ahead.flatMap((hit) => (hit?.songId ? [hit.songId] : [])),
       motion: motion ?? null,
+      ...(lookup.enhancedHls ? { enhancedHls: lookup.enhancedHls } : {}),
+      ...(lookup.storefront ? { storefront: lookup.storefront } : {}),
+      ...(hasUpcomingHls ? { upcomingEnhancedHls } : {}),
     },
     catalogKnown: found !== undefined,
     upcomingKnown: ahead.every((hit) => hit !== undefined),
@@ -140,14 +151,30 @@ export function mergeEnrichment(
   queueMatches: boolean,
 ): TrackEnrichment | null {
   const same = stored?.trackKey === next.trackKey ? stored : null;
-  if (!same) return next.songId ? { ...next, upcomingSongIds: queueMatches ? next.upcomingSongIds : [] } : null;
-  const catalog = next.songId && !same.songId ? next : same;
+  if (!same) {
+    if (!next.songId) return null;
+    if (queueMatches) return next;
+    const stripped = { ...next, upcomingSongIds: [] };
+    delete stripped.upcomingEnhancedHls;
+    return stripped;
+  }
+  const catalog = next.songId && (!same.songId || (!same.enhancedHls && next.enhancedHls)) ? next : same;
   const motion = catalog === same && same.songId === next.songId && !same.motion && next.motion ? next.motion : catalog.motion;
-  const upcomingSongIds = queueMatches && next.upcomingSongIds.length > same.upcomingSongIds.length
-    ? next.upcomingSongIds
-    : same.upcomingSongIds;
-  if (catalog === same && motion === same.motion && upcomingSongIds === same.upcomingSongIds) return null;
-  return { ...catalog, motion, upcomingSongIds };
+  const useNextUpcoming = queueMatches && next.upcomingSongIds.length > same.upcomingSongIds.length;
+  const upcomingSongIds = useNextUpcoming ? next.upcomingSongIds : same.upcomingSongIds;
+  const upcomingEnhancedHls = useNextUpcoming ? next.upcomingEnhancedHls : same.upcomingEnhancedHls;
+  if (
+    catalog === same &&
+    motion === same.motion &&
+    upcomingSongIds === same.upcomingSongIds &&
+    upcomingEnhancedHls === same.upcomingEnhancedHls
+  ) {
+    return null;
+  }
+  const result: TrackEnrichment = { ...catalog, motion, upcomingSongIds };
+  if (upcomingEnhancedHls) result.upcomingEnhancedHls = upcomingEnhancedHls;
+  else delete result.upcomingEnhancedHls;
+  return result;
 }
 
 export type EnrichmentTarget = "mac" | "homepod" | "player";
@@ -200,10 +227,28 @@ export function keepEnrichment(
   if (!next) return same?.songId ? same : null;
   if (!same) return next;
   const catalog = next.songId || !same.songId ? next : same;
-  const upcomingSongIds = queueMatches && same.upcomingSongIds.length > next.upcomingSongIds.length
-    ? same.upcomingSongIds
-    : next.upcomingSongIds;
-  return catalog === next && upcomingSongIds === next.upcomingSongIds ? next : { ...catalog, upcomingSongIds };
+  const useSameUpcoming = queueMatches && same.upcomingSongIds.length > next.upcomingSongIds.length;
+  const upcomingSongIds = useSameUpcoming ? same.upcomingSongIds : next.upcomingSongIds;
+  const upcomingEnhancedHls = useSameUpcoming ? same.upcomingEnhancedHls : next.upcomingEnhancedHls;
+  const enhancedHls = catalog.enhancedHls ?? same.enhancedHls;
+  const storefront = catalog.storefront ?? same.storefront;
+  if (
+    catalog === next &&
+    upcomingSongIds === next.upcomingSongIds &&
+    upcomingEnhancedHls === next.upcomingEnhancedHls &&
+    enhancedHls === next.enhancedHls &&
+    storefront === next.storefront
+  ) {
+    return next;
+  }
+  const result: TrackEnrichment = { ...catalog, upcomingSongIds };
+  if (enhancedHls) result.enhancedHls = enhancedHls;
+  else delete result.enhancedHls;
+  if (storefront) result.storefront = storefront;
+  else delete result.storefront;
+  if (upcomingEnhancedHls) result.upcomingEnhancedHls = upcomingEnhancedHls;
+  else delete result.upcomingEnhancedHls;
+  return result;
 }
 
 export function candidateFrom(
@@ -222,5 +267,8 @@ export function candidateFrom(
     upcomingSongIds: known?.upcomingSongIds ?? [],
     hasLyrics: known?.hasLyrics ?? false,
     motion: known?.motion ?? null,
+    ...(known?.enhancedHls ? { enhancedHls: known.enhancedHls } : {}),
+    ...(known?.storefront ? { storefront: known.storefront } : {}),
+    ...(known?.upcomingEnhancedHls ? { upcomingEnhancedHls: known.upcomingEnhancedHls } : {}),
   };
 }

@@ -1,10 +1,13 @@
 import assert from "node:assert/strict";
 import { afterEach, test } from "node:test";
 
+import { catalogAlbumCacheKey } from "@shared/apple-catalog";
 import { lyricsCacheKey } from "@shared/lyrics";
 
 import { serveAppleLookup, serveAppleMusic } from "./apple-music-http";
 import type { Env } from "./env";
+import { recordPlayableTrackIds, resetAllowlistCacheForTest } from "./player-allowlist";
+import { PREFETCH_KEY_URI } from "./player-proxy";
 import { installCollectorPorts } from "./ports";
 import { bindEnv, unbindEnvForTests } from "./runtime";
 import { MemoryKv } from "./testing/memory-kv";
@@ -182,4 +185,83 @@ test("the lookup entrypoint answers from APPLE_CACHE without the network and rej
   const invalidCatalog = await serveAppleLookup(new Request(`${SITE}/api/catalog?kind=album&id=abc`));
   assert.equal(invalidCatalog.status, 400);
   assert.equal((await serveAppleLookup(new Request(`${SITE}/api/musickit/token`))).status, 404);
+});
+
+test("player key proxy enforces homepage allowlist and /api/catalog attaches shared prefetchKey", async () => {
+  resetAllowlistCacheForTest();
+  const kv = new MemoryKv();
+  await recordPlayableTrackIds(kv.asKv(), ["12345"]);
+
+  const hmCalls: string[] = [];
+  const env = {
+    ...gatewayEnv(),
+    APPLE_CACHE: kv.asKv(),
+    HIRO_MANAGER: {
+      fetch: async (input: RequestInfo | URL) => {
+        const req = input instanceof Request ? input : new Request(input);
+        hmCalls.push(req.url);
+        return Response.json({
+          code: 0,
+          msg: "SUCCESS",
+          data: { arch: "aes128cbc", key: "AAAAAAAAAAAAAAAAAAAAAA==", iv: "BBBBBBBBBBBBBBBBBBBBBB==" },
+        });
+      },
+    },
+  } as unknown as Env;
+
+  const blocked = await serveAppleMusic(
+    new Request(`${SITE}/api/player/key?adamId=99999&uri=skd://itunes.apple.com/P9/s1/e1`, {
+      headers: { Origin: SITE },
+    }),
+    env,
+  );
+  assert.equal(blocked.status, 403);
+  assert.equal(hmCalls.length, 0);
+
+  const prefetchOk = await serveAppleMusic(
+    new Request(`${SITE}/api/player/key?adamId=0&uri=${encodeURIComponent(PREFETCH_KEY_URI)}`, {
+      headers: { Origin: SITE },
+    }),
+    env,
+  );
+  assert.equal(prefetchOk.status, 200);
+
+  const allowedOk = await serveAppleMusic(
+    new Request(`${SITE}/api/player/key?adamId=12345&uri=skd://itunes.apple.com/P1/s1/e1`, {
+      headers: { Origin: SITE },
+    }),
+    env,
+  );
+  assert.equal(allowedOk.status, 200);
+  assert.equal(hmCalls.length, 2);
+
+  await kv.put(
+    `lyjwpage:${catalogAlbumCacheKey("555", "cn")}`,
+    JSON.stringify([{
+      id: "12345",
+      name: "Song",
+      artistName: "Artist",
+      albumName: "Album",
+      durationMs: 180_000,
+      artworkUrl: null,
+      url: null,
+      hasLyrics: true,
+      storefront: "cn",
+      enhancedHls: "https://cdn.example/master.m3u8",
+    }]),
+  );
+  bindEnv(env);
+  const catalogRes = await serveAppleLookup(new Request(`${SITE}/api/catalog?kind=album&id=555&sf=cn`));
+  assert.equal(catalogRes.status, 200);
+  const catalogBody = (await catalogRes.json()) as {
+    tracks: Array<{ id: string }>;
+    prefetchKey?: { uri: string; arch: string; key: string; iv: string };
+  };
+  assert.equal(catalogBody.tracks.length, 1);
+  assert.deepEqual(catalogBody.prefetchKey, {
+    uri: PREFETCH_KEY_URI,
+    arch: "aes128cbc",
+    key: "AAAAAAAAAAAAAAAAAAAAAA==",
+    iv: "BBBBBBBBBBBBBBBBBBBBBB==",
+  });
 });

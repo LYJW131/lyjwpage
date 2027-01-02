@@ -113,11 +113,16 @@ export function ListeningCard({
     upcomingSongIds: string[];
     hasLyrics: boolean;
     motion: TrackMotion | null;
+    enhancedHls?: string | null;
+    storefront?: string | null;
+    upcomingEnhancedHls?: Record<string, string>;
   } | null>(null);
   if (
     live?.songId &&
     trackKey &&
-    (lookupLatch?.key !== trackKey || lookupLatch.songId !== live.songId)
+    (lookupLatch?.key !== trackKey ||
+      lookupLatch.songId !== live.songId ||
+      (!lookupLatch.enhancedHls && Boolean(live.enhancedHls)))
   ) {
     setLookupLatch({
       key: trackKey,
@@ -127,6 +132,9 @@ export function ListeningCard({
       upcomingSongIds: live.upcomingSongIds,
       hasLyrics: live.hasLyrics,
       motion: live.motion,
+      enhancedHls: live.enhancedHls ?? null,
+      storefront: live.storefront ?? null,
+      upcomingEnhancedHls: live.upcomingEnhancedHls,
     });
   }
   const latched = trackKey && lookupLatch?.key === trackKey ? lookupLatch : null;
@@ -136,6 +144,15 @@ export function ListeningCard({
     [live?.songId, live?.upcomingSongIds, latched?.upcomingSongIds],
   );
   const resolvedHasLyrics = live?.songId ? live.hasLyrics : latched?.hasLyrics ?? false;
+  const resolvedEnhancedHls = live?.songId
+    ? live.enhancedHls ?? latched?.enhancedHls ?? null
+    : latched?.enhancedHls ?? null;
+  const resolvedStorefront = live?.songId
+    ? live.storefront ?? latched?.storefront ?? null
+    : latched?.storefront ?? null;
+  const resolvedUpcomingHls = live?.songId
+    ? live.upcomingEnhancedHls ?? latched?.upcomingEnhancedHls
+    : latched?.upcomingEnhancedHls;
 
   const { lyrics, songwriters, isLoading: lyricsLoading } = useLyrics(
     resolvedSongId,
@@ -166,8 +183,19 @@ export function ListeningCard({
       track: localTrack,
       songId: resolvedSongId,
       upcomingSongIds: resolvedUpcoming,
+      enhancedHls: resolvedEnhancedHls,
+      storefront: resolvedStorefront,
+      upcomingEnhancedHls: resolvedUpcomingHls,
     });
-  }, [setSyncSource, localTrack, resolvedSongId, resolvedUpcoming]);
+  }, [
+    setSyncSource,
+    localTrack,
+    resolvedSongId,
+    resolvedUpcoming,
+    resolvedEnhancedHls,
+    resolvedStorefront,
+    resolvedUpcomingHls,
+  ]);
   useEffect(() => () => {
     setSyncSource?.({ track: null, songId: null });
   }, [setSyncSource]);

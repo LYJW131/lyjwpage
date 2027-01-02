@@ -16,7 +16,11 @@ import {
   STREAM_QUALITY_DEFAULT,
   STREAM_QUALITY_PRIORITY,
 } from "./hiro-player-quality.ts";
-import { PLAYBACK_STATE } from "./web-player.ts";
+import {
+  clearSeededPrefetchKey,
+  PLAYBACK_STATE,
+  seedPrefetchKey,
+} from "./web-player.ts";
 
 function withMockAudioDom<T>(fn: (stats: { playCalls: number }) => Promise<T>): Promise<T> {
   const originalDocument = globalThis.document;
@@ -340,6 +344,36 @@ test("attachMseStream 等待 sourceopen 期间被 cancelPendingLoad 中断时不
       URL.createObjectURL = originalCreateObjectURL;
       URL.revokeObjectURL = originalRevokeObjectURL;
       globalThis.fetch = originalFetch;
+    }
+  });
+});
+
+test("目录顺带返回 PREFETCH_KEY 种子时 warmUp 零请求完成开场密钥就绪", async () => {
+  await withMockAudioDom(async () => {
+    clearSeededPrefetchKey();
+    const seeded = seedPrefetchKey({
+      uri: "skd://itunes.apple.com/P000000000/s1/e1",
+      arch: "aes128cbc",
+      key: Buffer.alloc(16, 0x11).toString("base64"),
+      iv: Buffer.alloc(16, 0x22).toString("base64"),
+    });
+    assert.ok(seeded);
+
+    let keyCalls = 0;
+    const engine = new HiroPlayerEngine({}, "/api/player/key", {
+      fetchImpl: (async () => {
+        keyCalls += 1;
+        return new Response("unexpected", { status: 500 });
+      }) as typeof fetch,
+    });
+
+    try {
+      engine.warmUp("jp");
+      await new Promise((r) => setTimeout(r, 10));
+      assert.equal(keyCalls, 0);
+    } finally {
+      engine.dispose();
+      clearSeededPrefetchKey();
     }
   });
 });

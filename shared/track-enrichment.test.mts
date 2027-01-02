@@ -208,7 +208,7 @@ test("目录里确定没有的曲目不算未知，不触发重查", async (t) =
 
 test("超长歌名的目录缓存键不超过 KV 键长", () => {
   const short = trackLookupCacheKey(music("Song"));
-  assert.equal(short, "apple-music:track-lookup:v11:song:artist:album");
+  assert.equal(short, "apple-music:track-lookup:v12:song:artist:album");
   const long = trackLookupCacheKey(music("长".repeat(400)));
   assert.ok(new TextEncoder().encode(`lyjwpage:${long}`).length < 512);
   assert.notEqual(long, trackLookupCacheKey(music("长".repeat(401))));
@@ -267,7 +267,7 @@ test("Ringo 上报优先按 trackId + storefront 直查目录，不走搜索且�
     hasLyrics: true,
   });
   assert.equal(requests.length, 1);
-  assert.equal(requests[0]!.url, "https://amp-api.music.apple.com/v1/catalog/us/songs?ids=1440818839&relate=albums");
+  assert.equal(requests[0]!.url, "https://amp-api.music.apple.com/v1/catalog/us/songs?ids=1440818839&relate=albums&extend=extendedAssetUrls");
   assert.equal(requests[0]!.headers.get("authorization"), "Bearer web-token");
   assert.equal(requests[0]!.headers.get("media-user-token"), null);
   assert.equal(requests[0]!.headers.get("music-user-token"), null);
@@ -314,7 +314,7 @@ test("Ringo 无 storefront 且跨区 ID 查不到时，缓存未命中并退回�
   assert.equal(result.songId, "2001");
   assert.equal(result.id, "2000");
   assert.equal(result.link, "https://music.apple.com/cn/album/song/2000?i=2001");
-  assert.equal(urls[0], "https://amp-api.music.apple.com/v1/catalog/cn/songs?ids=9999999999&relate=albums");
+  assert.equal(urls[0], "https://amp-api.music.apple.com/v1/catalog/cn/songs?ids=9999999999&relate=albums&extend=extendedAssetUrls");
   assert.match(urls[1] ?? "", /\/v1\/catalog\/cn\/search\?/);
   assert.equal(kv.values.has(`lyjwpage:${trackIdLookupCacheKey("9999999999", "cn")}`), true);
 });
@@ -348,8 +348,8 @@ test("Ringo 指定店面 404 时继续试默认店面 ID，仍无则退回搜索
 
   const result = await withRequestState(() => lookupTrack(music("Song", { source: "mac", trackId: "1440818839", storefront: "jp" })));
   assert.deepEqual(urls, [
-    "https://amp-api.music.apple.com/v1/catalog/jp/songs?ids=1440818839&relate=albums",
-    "https://amp-api.music.apple.com/v1/catalog/cn/songs?ids=1440818839&relate=albums",
+    "https://amp-api.music.apple.com/v1/catalog/jp/songs?ids=1440818839&relate=albums&extend=extendedAssetUrls",
+    "https://amp-api.music.apple.com/v1/catalog/cn/songs?ids=1440818839&relate=albums&extend=extendedAssetUrls",
   ]);
   assert.equal(result.songId, "1440818839");
   assert.equal(result.id, "1440818584", "关系缺失时从链接兜底解出专辑 ID");
@@ -393,6 +393,66 @@ test("ID 直查遇上游 500 时抛错不缓存也不静默退回搜索，交给
   const outcome = await withRequestState(() => enrichTrackOutcome(music("Song", { source: "mac", trackId: "1440818839", storefront: "us" })));
   assert.equal(outcome?.catalogKnown, false);
   assert.equal(outcome?.enrichment.songId, null);
-  assert.deepEqual(urls, ["https://amp-api.music.apple.com/v1/catalog/us/songs?ids=1440818839&relate=albums"]);
+  assert.deepEqual(urls, ["https://amp-api.music.apple.com/v1/catalog/us/songs?ids=1440818839&relate=albums&extend=extendedAssetUrls"]);
   assert.equal(kv.writes, 0);
+});
+
+test("补全链路同请求带回当前曲与后续队列的 enhancedHls", async (t) => {
+  const kv = new TtlKv();
+  installAppleCache(() => kv);
+  t.after(() => installAppleCache(null));
+  installTestAuth(kv, t);
+  const original = globalThis.fetch;
+  globalThis.fetch = (async (input: RequestInfo | URL) => {
+    const url = String(input);
+    if (url.includes("/songs?ids=1440818839")) {
+      return jsonReply({
+        data: [{
+          id: "1440818839",
+          relationships: { albums: { data: [{ id: "1440818584" }] } },
+          attributes: {
+            name: "Song",
+            artistName: "Artist",
+            albumName: "Album",
+            url: "https://music.apple.com/us/album/song/1440818584?i=1440818839",
+            hasLyrics: true,
+            extendedAssetUrls: { enhancedHls: "https://cdn.example/current.m3u8" },
+          },
+        }],
+      });
+    }
+    if (url.includes("/search?")) {
+      return jsonReply({
+        results: {
+          songs: {
+            data: [{
+              id: "1440818840",
+              relationships: { albums: { data: [{ id: "1440818584" }] } },
+              attributes: {
+                name: "Next",
+                artistName: "Artist",
+                albumName: "Album",
+                url: "https://music.apple.com/cn/album/song/1440818584?i=1440818840",
+                hasLyrics: false,
+                extendedAssetUrls: { enhancedHls: "https://cdn.example/next.m3u8" },
+              },
+            }],
+          },
+        },
+      });
+    }
+    return jsonReply({}, 404);
+  }) as typeof fetch;
+  t.after(() => { globalThis.fetch = original; });
+
+  const { enrichTrack } = await import("@shared/track-enrichment");
+  const enriched = await withRequestState(() =>
+    enrichTrack(
+      music("Song", { source: "mac", trackId: "1440818839", storefront: "us" }),
+      [{ title: "Next", artist: "Artist", album: "Album" }],
+    ),
+  );
+  assert.equal(enriched?.enhancedHls, "https://cdn.example/current.m3u8");
+  assert.equal(enriched?.storefront, "us");
+  assert.deepEqual(enriched?.upcomingEnhancedHls, { "1440818840": "https://cdn.example/next.m3u8" });
 });

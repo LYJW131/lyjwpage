@@ -129,8 +129,8 @@
 ### 播放链路与零中转架构
 - **客户端解密直播**：网页播放器按需懒加载 `src/lib/hiro-player-engine.ts#HiroPlayerEngine`（基于 `amcore-hiro-ts`），访客无需登录 Apple 账号即可完整播放曲目与「一起听」。
 - **元数据与只读代理分离**：
-  - 专辑、歌单与曲目目录查询走采集 Worker 的 `GET /api/catalog`（`shared/apple-catalog.ts`，请求 `extend=extendedAssetUrls` 一次带回整张专辑/歌单的 `enhancedHls` Master 清单地址），结果走 `APPLE_CACHE` KV 与 `AppleLookups` 缓存。
-  - FairPlay 音频密钥协商只开放采集 Worker 的 `GET /api/player/key`（`workers/collector/src/player-proxy.ts#proxyPlayerKey`，不暴露 `/status`、`/m3u8`、`/classic`），生产经同账号 Service Binding `HIRO_MANAGER` 直连 `hiro-manager` 的具名内部入口 `LyjwpageInternal`（无 API Key、透传访客 IP 执行单 IP 回源并发限制与全局号池兜底，无单日上限、429 不自动封禁），并由 `site` 网关施加独立低 TPS 按 IP 限流（`wrangler.jsonc` 的 `PLAYER_KEY_BURST_LIMIT` / `PLAYER_KEY_MINUTE_LIMIT`），同时按 `ALLOWED_ORIGINS` 校验来源（`shared/http-origins.ts#isAllowedOrigin`）、限定纯音频与 `format=aes128cbc`。
+  - 专辑、歌单与曲目目录查询走采集 Worker 的 `GET /api/catalog`（`shared/apple-catalog.ts`，请求 `extend=extendedAssetUrls` 一次带回整张专辑/歌单的 `enhancedHls` Master 清单地址，并顺带附带经 `HIRO_MANAGER` 取回的共用开场 `PREFETCH_KEY` 省去前端预热往返），结果走 `APPLE_CACHE` KV 与 `AppleLookups` 缓存；「正在听」补全同请求带回 `enhancedHls` 供「一起听」直读，「最近播放」采集会顺手预热公开目录缓存并更新 48 小时滚动曲目白名单（`workers/collector/src/player-allowlist.ts`）。
+  - FairPlay 音频密钥协商只开放采集 Worker 的 `GET /api/player/key`（`workers/collector/src/player-proxy.ts#proxyPlayerKey`，不暴露 `/status`、`/m3u8`、`/classic`），仅放行 `adamId=0` 与首页 48 小时滚动白名单内曲目（其余任意曲库 ID 回 403），生产经同账号 Service Binding `HIRO_MANAGER` 直连 `hiro-manager` 的具名内部入口 `LyjwpageInternal`（无 API Key、不另建 Key 缓存、透传访客 IP 执行单 IP 回源并发限制与全局号池兜底，无单日上限、429 不自动封禁），并由 `site` 网关施加独立按 IP 限流（`wrangler.jsonc` 的 `PLAYER_KEY_BURST_LIMIT` / `PLAYER_KEY_MINUTE_LIMIT`），同时按 `ALLOWED_ORIGINS` 校验来源（`shared/http-origins.ts#isAllowedOrigin`）、限定纯音频与 `format=aes128cbc`。
 - **浏览器直连 Apple CDN**：站点 Worker 不中转音频媒体段；播放器直接消费目录返回的 `enhancedHls` 清单，统一请求 AAC 256（回退 HE-AAC，见 `src/lib/hiro-player-quality.ts#STREAM_QUALITY_PRIORITY`），拿到密钥后向 Apple CDN 拉取加密 fMP4 分段，在本地通过 `amcore-hiro-ts` 解密并喂入浏览器原生 `MediaSource` / `ManagedMediaSource` 的 `<audio>` 播放，支持 Sound Check 响度归一化、跨区回退与进度条下方实时音质标注。
 
 ### 同步与防抖算法

@@ -8,8 +8,9 @@ import type { LocalNowPlaying } from "@shared/types";
 import { serveAppleLookup, serveAppleMusic } from "./apple-music-http";
 import { driveCoreRound } from "./core-round";
 import { CRON_SLOTS_NAME } from "./cron-slots";
-import { enrichTrack, followUpTrack } from "./enrichment";
+import { enrichmentTrackIds, enrichTrack, followUpTrack } from "./enrichment";
 import type { Env } from "./env";
+import { recordPlayableTrackIds } from "./player-allowlist";
 import { isLateRound, roundTime, runNamed, runScheduled } from "./registry";
 import { installCollectorPorts } from "./ports";
 import { bindEnv } from "./runtime";
@@ -26,7 +27,12 @@ export class Collector extends WorkerEntrypoint<Env> implements CollectorRpc {
 
   async enrichTrack(music: LocalNowPlaying | null, upcomingTracks: PlayingQueueTrack[]): Promise<EnrichmentOutcome | null> {
     bindEnv(this.env);
-    return enrichTrack(music, upcomingTracks);
+    const outcome = await enrichTrack(music, upcomingTracks);
+    const ids = enrichmentTrackIds(outcome?.enrichment);
+    if (ids.length > 0) {
+      this.ctx.waitUntil(recordPlayableTrackIds(this.env.APPLE_CACHE, ids, { prefix: this.env.STORAGE_PREFIX }).catch(() => {}));
+    }
+    return outcome;
   }
 
   async followUpTrack(followUp: EnrichmentFollowUp): Promise<void> {

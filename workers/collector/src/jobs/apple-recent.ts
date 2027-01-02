@@ -1,9 +1,17 @@
+import type { AppleCacheKv } from "@shared/apple-cache";
+import {
+  resolveCatalogAlbumTracks,
+  resolveCatalogPlaylistTracks,
+  resolveCatalogSongs,
+  type CatalogTrack,
+} from "@shared/apple-catalog";
 import {
   appleFetchRaw,
   appleStorefront,
   resolveCredentials,
   type Credentials,
 } from "@shared/apple-music";
+import { parsePlayableCatalogSource } from "@shared/apple-music-paths";
 import { AMP_API_ORIGIN } from "@shared/apple-web-token";
 import { readAppleMusicCredentials } from "@shared/apple-music-auth";
 import { cached, get, put } from "@shared/cache";
@@ -12,6 +20,7 @@ import type { ListeningItem, PlayingContainer, RecentTrack } from "@shared/types
 import { setTimeout as sleep } from "node:timers/promises";
 
 import { explain, ok, settings, skipMissing, type Job } from "../job";
+import { recordPlayableTrackIds } from "../player-allowlist";
 import { epochMinute } from "../schedule";
 
 
@@ -277,6 +286,56 @@ export async function assembleRecentTracks(credentials: Credentials): Promise<Re
   return tracks.slice(0, RECENT_TRACKS_LIMIT).flatMap(recentTrack);
 }
 
+export async function prewarmRecentCatalogAndAllowlist(
+  env: { APPLE_CACHE?: AppleCacheKv; STORAGE_PREFIX?: string },
+  items: readonly ListeningItem[],
+  container: PlayingContainer | null | undefined,
+  recentTracks: readonly RecentTrack[],
+): Promise<number> {
+  if (!env.APPLE_CACHE) return 0;
+
+  const ids = new Set<string>();
+  for (const track of container?.tracks ?? []) {
+    if (track.id) ids.add(track.id);
+    if (track.songId) ids.add(track.songId);
+  }
+  for (const track of recentTracks) {
+    if (track.id) ids.add(track.id);
+    if (track.songId) ids.add(track.songId);
+  }
+
+  const defaultSf = appleStorefront();
+  const seenSources = new Set<string>();
+  const catalogTasks: Array<Promise<CatalogTrack[]>> = [];
+  for (const item of items) {
+    const source = parsePlayableCatalogSource(item, defaultSf);
+    if (!source) continue;
+    const key = `${source.kind}:${source.storefront}:${source.id}`;
+    if (seenSources.has(key)) continue;
+    seenSources.add(key);
+
+    if (source.kind === "album") {
+      catalogTasks.push(resolveCatalogAlbumTracks(source.id, source.storefront));
+    } else if (source.kind === "playlist") {
+      catalogTasks.push(resolveCatalogPlaylistTracks(source.id, source.storefront));
+    } else {
+      ids.add(source.id);
+      catalogTasks.push(resolveCatalogSongs([source.id], source.storefront));
+    }
+  }
+
+  const settled = await Promise.allSettled(catalogTasks);
+  for (const outcome of settled) {
+    if (outcome.status !== "fulfilled") continue;
+    for (const track of outcome.value) {
+      ids.add(track.id);
+      if (track.requestedId) ids.add(track.requestedId);
+    }
+  }
+
+  return recordPlayableTrackIds(env.APPLE_CACHE, ids, { prefix: env.STORAGE_PREFIX });
+}
+
 export const appleRecentJob: Job = {
   name: "apple-recent",
   everyMinutes: 1,
@@ -304,6 +363,9 @@ export const appleRecentJob: Job = {
     const { changed } = await env.CORE.commitRecentlyPlayed(await enrichRecentlyPlayed(items.value.items), items.value.container);
     if (tracks.status === "rejected") throw masked(tracks.reason);
     const { traced, nextBy } = await env.CORE.commitRecentTracks(tracks.value.list, tracks.value.observedAt);
+    await prewarmRecentCatalogAndAllowlist(env, items.value.items, items.value.container, tracks.value.list).catch((error) => {
+      console.warn("[apple-recent] catalog/allowlist prewarm failed:", explain(error));
+    });
     if (changed || traced) await put(LAST_CHANGE_KEY, now, ACTIVE_HOLD_MS);
     const flags = [changed && "changed", traced && "traced"];
     if (scheduled && (changed || traced || appleRecentActive(now, lastChangeAt))) {
@@ -311,7 +373,14 @@ export const appleRecentJob: Job = {
         poll: async () => {
           const list = await recentTracks();
           const reply = await env.CORE.commitRecentTracks(list, Date.now());
-          if (reply.traced) await put(LAST_CHANGE_KEY, Date.now(), ACTIVE_HOLD_MS);
+          if (reply.traced) {
+            await put(LAST_CHANGE_KEY, Date.now(), ACTIVE_HOLD_MS);
+            await recordPlayableTrackIds(
+              env.APPLE_CACHE,
+              list.flatMap((track) => [track.id, track.songId]),
+              { prefix: env.STORAGE_PREFIX },
+            ).catch(() => {});
+          }
           return reply;
         },
         wait: sleep,

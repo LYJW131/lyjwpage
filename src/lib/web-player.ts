@@ -1,5 +1,11 @@
 import { workerUrl } from "@/lib/worker-url";
-import { CATALOG_PATH, PLAYER_KEY_PATH } from "@shared/apple-music-paths";
+import {
+  CATALOG_PATH,
+  parsePlayableCatalogSource,
+  PLAYER_KEY_PATH,
+  type PlayableCatalogSource,
+} from "@shared/apple-music-paths";
+import { object } from "@shared/json";
 import type { ListeningItem } from "@shared/types";
 
 // 客户端环境变量必须用完整字面量，构建替换不支持解构或动态取键。
@@ -48,10 +54,47 @@ export type PlayerTrack = {
   enhancedHls?: string | null;
 };
 
-export type PlayableSource =
-  | { kind: "album"; id: string; storefront: string }
-  | { kind: "playlist"; id: string; storefront: string }
-  | { kind: "song"; id: string; storefront: string };
+export type PlayableSource = PlayableCatalogSource;
+
+export type PrefetchKeySeed = {
+  uri: string;
+  arch: "aes128cbc";
+  key: string;
+  iv: string;
+};
+
+let seededPrefetchKey: PrefetchKeySeed | null = null;
+
+export function getSeededPrefetchKey(): PrefetchKeySeed | null {
+  return seededPrefetchKey;
+}
+
+export function seedPrefetchKey(raw: unknown): PrefetchKeySeed | null {
+  const candidate = object(raw);
+  if (!candidate) return null;
+  if (
+    typeof candidate.uri !== "string" ||
+    !candidate.uri.startsWith("skd://") ||
+    candidate.arch !== "aes128cbc" ||
+    typeof candidate.key !== "string" ||
+    !candidate.key.trim() ||
+    typeof candidate.iv !== "string" ||
+    !candidate.iv.trim()
+  ) {
+    return null;
+  }
+  seededPrefetchKey = {
+    uri: candidate.uri.trim(),
+    arch: "aes128cbc",
+    key: candidate.key.trim(),
+    iv: candidate.iv.trim(),
+  };
+  return seededPrefetchKey;
+}
+
+export function clearSeededPrefetchKey(): void {
+  seededPrefetchKey = null;
+}
 
 export const PLAYLIST_ROW_HEIGHT_PX = 32;
 export const PLAYLIST_PADDING_Y_PX = 12;
@@ -95,44 +138,7 @@ export function parsePlayableSource(
   item: Pick<ListeningItem, "id" | "link">,
   defaultStorefront = "cn",
 ): PlayableSource | null {
-  if (!item.link) return null;
-
-  let parsed: URL;
-  try {
-    parsed = new URL(item.link);
-  } catch {
-    return null;
-  }
-
-  const segments = parsed.pathname.split("/").filter(Boolean);
-  const kindIdx = segments.findIndex(
-    (segment) =>
-      segment === "album" ||
-      segment === "albums" ||
-      segment === "playlist" ||
-      segment === "playlists" ||
-      segment === "song" ||
-      segment === "songs",
-  );
-  if (kindIdx < 0) return null;
-
-  let storefront = defaultStorefront.toLowerCase();
-  if (kindIdx > 0 && /^[a-z]{2}$/i.test(segments[0])) {
-    storefront = segments[0].toLowerCase();
-  }
-
-  const rawKind = segments[kindIdx].toLowerCase();
-  const kind: PlayableSource["kind"] = rawKind.startsWith("album")
-    ? "album"
-    : rawKind.startsWith("playlist")
-      ? "playlist"
-      : "song";
-
-  const fallbackId = segments[segments.length - 1] ?? "";
-  const id = kind === "song" ? fallbackId || item.id : item.id || fallbackId;
-  if (!id) return null;
-
-  return { kind, id, storefront };
+  return parsePlayableCatalogSource(item, defaultStorefront);
 }
 
 export function isPlayableItem(item: Pick<ListeningItem, "id" | "link"> | null | undefined): boolean {
@@ -155,7 +161,8 @@ export async function fetchCatalogTracks(
   if (!response.ok) {
     throw new Error(`Catalog returned ${response.status}`);
   }
-  const body = (await response.json()) as { tracks?: PlayerTrack[] };
+  const body = (await response.json()) as { tracks?: PlayerTrack[]; prefetchKey?: PrefetchKeySeed };
+  if (body.prefetchKey) seedPrefetchKey(body.prefetchKey);
   return Array.isArray(body.tracks) ? body.tracks : [];
 }
 
@@ -175,7 +182,8 @@ export async function fetchCatalogSongs(
   if (!response.ok) {
     throw new Error(`Catalog returned ${response.status}`);
   }
-  const body = (await response.json()) as { tracks?: PlayerTrack[] };
+  const body = (await response.json()) as { tracks?: PlayerTrack[]; prefetchKey?: PrefetchKeySeed };
+  if (body.prefetchKey) seedPrefetchKey(body.prefetchKey);
   return Array.isArray(body.tracks) ? body.tracks : [];
 }
 

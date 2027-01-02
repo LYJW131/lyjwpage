@@ -1,11 +1,14 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
+import { installAppleCache, type AppleCacheKv } from "@shared/apple-cache";
 import { LISTENING_ELSEWHERE_HOLD_MS } from "@shared/limits";
 import { LISTENING_TRACE_JITTER_MS, LISTENING_TRACE_LAG_MS } from "@shared/pulse-listening";
+import { withRequestState } from "@shared/request-state";
 import { FakeStorage, installTestStorage } from "@shared/testing/fake-storage";
 
-import { ACTIVE_FOLLOW_MS, ACTIVE_HOLD_MS, ACTIVE_POLL_MS, appleRecentDue, assemble, followRecentTracks, IDLE_EVERY_MINUTES, maskOwnerName, nextPollAt, OWNER_ALIAS } from "./apple-recent";
+import { isPlayableTrackAllowed, resetAllowlistCacheForTest } from "../player-allowlist";
+import { ACTIVE_FOLLOW_MS, ACTIVE_HOLD_MS, ACTIVE_POLL_MS, appleRecentDue, assemble, followRecentTracks, IDLE_EVERY_MINUTES, maskOwnerName, nextPollAt, OWNER_ALIAS, prewarmRecentCatalogAndAllowlist } from "./apple-recent";
 
 const MINUTE = 60_000;
 const BOUNDARY = 29_000_000 * MINUTE;
@@ -164,5 +167,63 @@ test("自建歌单的资料库封面短暂缺失只短存，资料库恢复后�
   } finally {
     globalThis.fetch = originalFetch;
     installTestStorage(null);
+  }
+});
+
+test("prewarmRecentCatalogAndAllowlist 预热公开目录并将展示曲目写入 48h 白名单", async () => {
+  resetAllowlistCacheForTest();
+  const store = new Map<string, string>();
+  store.set("lyjwpage:apple-web-token", JSON.stringify({ token: "web-tok", expiresAt: Date.now() + 3_600_000 }));
+  const kv: AppleCacheKv = {
+    get: async (key) => store.get(key) ?? null,
+    put: async (key, value) => { store.set(key, value); },
+    delete: async (key) => { store.delete(key); },
+  };
+  installAppleCache(() => kv);
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = (async (input) => {
+    const url = String(input);
+    if (url.includes("/v1/catalog/jp/albums/9001/tracks")) {
+      return Response.json({
+        data: [{
+          id: "10001",
+          attributes: {
+            name: "Track 1",
+            artistName: "Artist",
+            albumName: "Album",
+            durationInMillis: 180_000,
+            extendedAssetUrls: { enhancedHls: "https://cdn.example/10001.m3u8" },
+          },
+        }],
+      });
+    }
+    return new Response("not found", { status: 404 });
+  }) as typeof fetch;
+
+  try {
+    const recorded = await withRequestState(() =>
+      prewarmRecentCatalogAndAllowlist(
+        { APPLE_CACHE: kv, STORAGE_PREFIX: "lyjwpage" },
+        [{
+          id: "9001",
+          title: "Album",
+          artist: "Artist",
+          artwork: null,
+          link: "https://music.apple.com/jp/album/album/9001",
+          palette: [],
+          durationMs: null,
+        }],
+        { id: "9001", tracks: [{ id: "10002", songId: "10002", title: "T2", artist: "A", durationMs: null, artworkUrl: null }] },
+        [{ id: "10003", songId: "10003", title: "T3", artist: "A", album: null }],
+      ),
+    );
+    assert.equal(recorded, 3);
+    assert.equal(await isPlayableTrackAllowed(kv, "10001"), true);
+    assert.equal(await isPlayableTrackAllowed(kv, "10002"), true);
+    assert.equal(await isPlayableTrackAllowed(kv, "10003"), true);
+    assert.equal(await isPlayableTrackAllowed(kv, "99999"), false);
+  } finally {
+    globalThis.fetch = originalFetch;
+    installAppleCache(null);
   }
 });

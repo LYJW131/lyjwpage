@@ -70,6 +70,9 @@ export type NowListeningAlternate = {
   upcomingSongIds: string[];
   hasLyrics: boolean;
   motion: TrackMotion | null;
+  enhancedHls?: string | null;
+  storefront?: string | null;
+  upcomingEnhancedHls?: Record<string, string>;
 };
 
 export type NowListeningPayload = ReporterPresence & {
@@ -84,6 +87,9 @@ export type NowListeningPayload = ReporterPresence & {
   upcomingSongIds: string[];
   hasLyrics: boolean;
   motion: TrackMotion | null;
+  enhancedHls?: string | null;
+  storefront?: string | null;
+  upcomingEnhancedHls?: Record<string, string>;
   // 源站算出的暂停宽限剩余毫秒，到期应重取；null 表示没有这类定时失效。客户端不要拿设备的 observedAt 自行重算。
   expiresInMs: number | null;
   alternate: NowListeningAlternate | null;
