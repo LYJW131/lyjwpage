@@ -49,24 +49,41 @@ function parseContentLength(header: string | null): number | null {
 export async function readBoundedPackBytes(
   stream: ReadableStream<Uint8Array> | null,
   maxBytes: number = MAX_BEATSABER_PACK_BYTES,
+  expectedLength: number | null = null,
 ): Promise<Uint8Array> {
   if (!stream) return new Uint8Array();
   const reader = stream.getReader();
+  const preallocSize = expectedLength !== null && expectedLength > 0 && expectedLength <= maxBytes ? expectedLength : null;
+  let prealloc: Uint8Array | null = preallocSize !== null ? new Uint8Array(preallocSize) : null;
   const chunks: Uint8Array[] = [];
   let total = 0;
   try {
     while (true) {
       const { done, value } = await reader.read();
       if (done) break;
-      total += value.byteLength;
-      if (total > maxBytes) {
+      const nextTotal = total + value.byteLength;
+      if (nextTotal > maxBytes) {
         await reader.cancel();
         throw new PackTooLargeError("Pack exceeds size limit");
       }
-      chunks.push(value);
+      if (prealloc !== null) {
+        if (nextTotal <= prealloc.byteLength) {
+          prealloc.set(value, total);
+        } else {
+          if (total > 0) chunks.push(prealloc.subarray(0, total));
+          prealloc = null;
+          chunks.push(value);
+        }
+      } else {
+        chunks.push(value);
+      }
+      total = nextTotal;
     }
   } finally {
     reader.releaseLock();
+  }
+  if (prealloc !== null) {
+    return total === prealloc.byteLength ? prealloc : prealloc.subarray(0, total);
   }
   const out = new Uint8Array(total);
   let offset = 0;
@@ -212,7 +229,7 @@ async function handlePutPack(
 
   let bytes: Uint8Array;
   try {
-    bytes = await readBoundedPackBytes(request.body, MAX_BEATSABER_PACK_BYTES);
+    bytes = await readBoundedPackBytes(request.body, MAX_BEATSABER_PACK_BYTES, declaredLen);
   } catch (error) {
     if (error instanceof PackTooLargeError) {
       return jsonResponse({ ok: false, error: "地图包超过 64 MiB 上限" }, { status: 413 });

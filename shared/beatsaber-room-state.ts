@@ -445,6 +445,11 @@ export class BeatSaberRoomState {
       this.endReason = event.reason ?? "clear";
       this.finalScore = event.finalScore ?? null;
       this.latestSongTime = Math.max(this.latestSongTime, event.songTime);
+      if (this.session.song.packUrl !== undefined) {
+        const restSong = { ...this.session.song };
+        delete restSong.packUrl;
+        this.session = { ...this.session, song: restSong };
+      }
       // 单曲结束后不再保留过期动作帧。
       this.clearPoseBuffer();
     }

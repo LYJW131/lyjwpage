@@ -118,7 +118,13 @@ function validateAndUnzipTargets(zipBytes, options = {}) {
 
   const bmMeta = pickDifficultyFile(info, options.difficulty, options.mode);
   const diffFilename = typeof bmMeta?._beatmapFilename === 'string' ? bmMeta._beatmapFilename : null;
-  const songFilename = typeof info._songFilename === 'string' ? info._songFilename : null;
+  const v4Audio = asObject(info.audio);
+  const songFilename =
+    typeof info._songFilename === 'string'
+      ? info._songFilename
+      : typeof v4Audio?.songFilename === 'string'
+        ? v4Audio.songFilename
+        : null;
   const coverFilename =
     typeof info._coverImageFilename === 'string'
       ? info._coverImageFilename
@@ -170,7 +176,8 @@ export function parseMapPackBytes(zipBytes, options = {}) {
   const mapColorScheme = extractMapColorScheme(bmMeta);
   const rawOffset = Number(info._songTimeOffset ?? 0);
   const songTimeOffset = Number.isFinite(rawOffset) ? rawOffset : 0;
-  const rawBpm = Number(info._beatsPerMinute ?? 0);
+  const v4Audio = asObject(info.audio);
+  const rawBpm = Number(info._beatsPerMinute ?? v4Audio?.bpm ?? 0);
   const bpm = Number.isFinite(rawBpm) && rawBpm > 0 ? rawBpm : null;
   const rawNjs = Number(bmMeta?._noteJumpMovementSpeed ?? 0);
   const njs = Number.isFinite(rawNjs) && rawNjs > 0 ? rawNjs : null;

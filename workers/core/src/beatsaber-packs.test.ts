@@ -378,3 +378,32 @@ test("pack_ready 延迟补发、HEAD 超时不阻塞开局、并发姿态不丢�
     installTestStorage(null);
   }
 });
+
+test("BeatSaberRoomController：开曲 R2 HEAD 期间发布端 onError 断连不会误标 live 或清掉宽限", async () => {
+  const h = createBeatSaberHarness();
+  installTestStorage(h.stateStorage);
+  try {
+    const pack = buildSampleBeatSaberPack({ songName: "RaceDrop" });
+    let releaseHead!: () => void;
+    const headPending = new Promise<boolean>((resolve) => {
+      releaseHead = () => resolve(true);
+    });
+    const ctrl = h.makeController({ hasPack: () => headPending });
+    const pub = h.addSocket("publisher");
+    await ctrl.onIngestConnect(pub);
+    await ctrl.onMessage(pub, JSON.stringify({ type: "presence", data: { active: true } }));
+
+    const startTask = ctrl.onMessage(pub, sessionStartMsg("drop-during-head", h.now(), { hash: pack.hash }));
+    await Promise.resolve();
+    // HEAD 尚未返回时发布端异常出错。
+    await ctrl.onError(pub);
+    releaseHead();
+    await startTask;
+
+    assert.equal(ctrl.room.getSession(), null);
+    assert.equal(ctrl.room.getStatus(), "idle");
+    await h.flush();
+  } finally {
+    installTestStorage(null);
+  }
+});

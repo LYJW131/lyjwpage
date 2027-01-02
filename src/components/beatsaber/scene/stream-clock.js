@@ -53,7 +53,15 @@ export function advanceStreamPlayhead(state, nowMs, audioSync) {
       }
     }
 
-    const next = state.playhead + dt;
+    let next = state.playhead + dt;
+    let resynced = false;
+    const preDrift = targetT - state.playhead;
+
+    if (wantAudio && !engine.playing && preDrift > 1.8) {
+      state.playhead = Math.min(maxSafeT, targetT);
+      next = state.playhead;
+      resynced = true;
+    }
 
     // Only the frame loop starts or hands off playback so button clicks, late decodes,
     // resumes, or incoming chunks never rewind the picture or double-start audio.
@@ -64,6 +72,13 @@ export function advanceStreamPlayhead(state, nowMs, audioSync) {
     if (engine?.playing) {
       if (!audioSync?.enabled) {
         engine.stop(0.025);
+      } else if (targetT - state.playhead > 2.5) {
+        state.playhead = Math.min(maxSafeT, targetT);
+        engine.stop(0);
+        if (state.playhead < maxSafeT) {
+          engine.startAt(state.playhead + state.songTimeOffset);
+        }
+        return { dt, jumped: true, still: false };
       } else {
         const audioT = engine.getSongTime() - state.songTimeOffset;
         const error = audioT - next;
@@ -78,7 +93,7 @@ export function advanceStreamPlayhead(state, nowMs, audioSync) {
           state.audioWaitingForBuffer = true;
           engine.stop(0.025);
         }
-        return { dt, jumped: error > 0.25, still: false };
+        return { dt, jumped: resynced || error > 0.25, still: false };
       }
     }
 

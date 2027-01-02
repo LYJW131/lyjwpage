@@ -110,6 +110,7 @@ export class BeatSaberSocketHub {
     if (mark.superseded) return false;
     if (this.currentPublisherId !== null && mark.id !== this.currentPublisherId) return false;
     if (this.findActivePublisher(ws)) return false;
+    trySerializeAttachment(ws, { ...mark, superseded: true });
     if (this.currentPublisherId === mark.id) this.currentPublisherId = null;
     return true;
   }

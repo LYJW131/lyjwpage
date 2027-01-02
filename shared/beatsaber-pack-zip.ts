@@ -474,6 +474,7 @@ export async function inspectBeatSaberPackZip(zipBytes: Uint8Array): Promise<Ins
 
   const extractedCache = new Map<string, Uint8Array>();
   let totalExtractedBytes = infoBytes.byteLength;
+  let totalHashBytes = infoBytes.byteLength;
   const parts: Uint8Array[] = [infoBytes];
 
   for (const filename of info.hashedDatFiles) {
@@ -492,11 +493,13 @@ export async function inspectBeatSaberPackZip(zipBytes: Uint8Array): Promise<Ins
       totalExtractedBytes += datBytes.byteLength;
       extractedCache.set(key, datBytes);
     }
+    totalHashBytes += datBytes.byteLength;
+    if (totalHashBytes > MAX_TOTAL_DAT_BYTES) {
+      throw new Error("Hashed beatmap files exceed total size limit");
+    }
     parts.push(datBytes);
   }
 
-  let totalHashBytes = 0;
-  for (const part of parts) totalHashBytes += part.byteLength;
   const combined = new Uint8Array(totalHashBytes);
   let offset = 0;
   for (const part of parts) {

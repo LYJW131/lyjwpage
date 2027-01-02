@@ -116,7 +116,7 @@ export function createPackCache(options = {}) {
 
       req.onsuccess = () => {
         const db = req.result;
-        if (db && typeof db.onversionchange === 'undefined') {
+        if (db && !db.onversionchange) {
           try {
             db.onversionchange = () => {
               try {

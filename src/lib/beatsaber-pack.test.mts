@@ -993,3 +993,69 @@ test('renderer.applySessionPack rebuilds stage & colors without clearing dynamic
   controller.dispose();
   stream.dispose();
 });
+
+test('advanceStreamPlayhead catches up to live edge after audio stall and reconnect gap', () => {
+  let wallMs = 1000;
+  const stream = new LiveStreamState({ now: () => wallMs, epoch: () => wallMs });
+  stream.resetSession({
+    version: 2,
+    sessionId: 'stall-catchup',
+    chunkDurationMs: 50,
+    startedAtMs: 1000,
+    player: { name: 'lyjw', height: 1.7, leftHanded: false },
+    song: { hash: HASH_A, songName: 'Test', mapper: 'M', difficulty: 'Expert', mode: 'Standard', bpm: 120, njs: 18, jumpDistance: 18, durationSec: 120 },
+    environment: { environmentName: 'DefaultEnvironment' },
+  });
+  stream.status = 'live';
+  stream.audioReady = true;
+  stream.hasPlayhead = true;
+  stream.frames = [10, 90, ...new Array(21).fill(0), 20, 90, ...new Array(21).fill(0)];
+  stream.frameCount = 2;
+  stream.playhead = 10.0;
+  stream.latestSongTime = 20.0;
+  stream.liveEdgeSongTime = 20.0;
+  stream.liveEdgeWallMs = wallMs;
+
+  const starts: number[] = [];
+  let audioSongTime = 10.0;
+  const engine = {
+    playing: false,
+    startAt(sec: number) {
+      this.playing = true;
+      audioSongTime = sec;
+      starts.push(sec);
+      return true;
+    },
+    stop() {
+      this.playing = false;
+    },
+    getSongTime() {
+      return audioSongTime;
+    },
+  };
+
+  wallMs += 16;
+  const step = stream.advancePlayhead(wallMs, { enabled: true, engine });
+  assert.equal(step.jumped, true);
+  assert.ok(stream.playhead >= 19.0, `expected catchup near live edge, got ${stream.playhead}`);
+  assert.equal(starts.length, 1);
+  assert.ok(starts[0] >= 19.0);
+  stream.dispose();
+});
+
+test('parseMapPackBytes extracts audio and bpm from Beat Saber v4 Info.dat', () => {
+  const infoV4 = {
+    version: '4.0.0',
+    song: { title: 'V4 Track', author: 'Artist' },
+    audio: { songFilename: 'track.ogg', bpm: 145 },
+    coverImageFilename: 'cover.jpg',
+    difficultyBeatmaps: [],
+  };
+  const zip = zipSync({
+    'Info.dat': strToU8(JSON.stringify(infoV4)),
+    'track.ogg': new Uint8Array([0x4f, 0x67, 0x67, 0x53, 1, 2, 3]),
+  });
+  const parsed = parseMapPackBytes(zip);
+  assert.equal(parsed.bpm, 145);
+  assert.ok(parsed.audioBytes && parsed.audioBytes.byteLength === 7);
+});

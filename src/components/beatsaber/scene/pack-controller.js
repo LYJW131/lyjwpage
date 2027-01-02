@@ -135,7 +135,8 @@ export function createPackController({
     if (hydratedSessionId === targetSessionId) return;
 
     const hash = normalizePackHash(session.song?.hash);
-    const packUrl = isValidPackUrl(session.song?.packUrl) ? session.song.packUrl : null;
+    const packUrl =
+      stream.status !== 'ended' && isValidPackUrl(session.song?.packUrl) ? session.song.packUrl : null;
     if (!hash) {
       packStatus = 'unavailable';
       updateButton();

@@ -332,9 +332,13 @@ export class BeatSaberIngestHandler {
     const minted = await this.deps.assets.probeAndMintPack(payload.sessionId, payload.hash);
     if (!minted) return;
 
+    const currentPublisher = this.deps.sockets.findActivePublisher();
     const activeSession = this.deps.room.getSession();
     const activeStatus = this.deps.room.getStatus();
     if (
+      !currentPublisher ||
+      currentPublisher.ws !== ws ||
+      currentPublisher.mark.id !== mark.id ||
       !lifecycle.active ||
       !activeSession ||
       activeSession.sessionId !== payload.sessionId ||

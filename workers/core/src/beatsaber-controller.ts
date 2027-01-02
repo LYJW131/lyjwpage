@@ -233,6 +233,7 @@ export class BeatSaberRoomController {
       this.sockets.broadcastViewers(now, { leaving: ws });
       return;
     }
+    safeClose(ws, 1011, "Socket error");
     await this.handlePublisherDrop(ws, mark, now);
   }
 

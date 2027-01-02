@@ -189,6 +189,7 @@ export class BeatSaberRenderer {
     this.renderer.domElement.addEventListener('webglcontextrestored', this._onContextRestored, false);
 
     this.applyColorScheme(null);
+    this._currentEnvName = 'DefaultEnvironment';
     this.stage.build('DefaultEnvironment');
     this.setCamMode('third');
   }
@@ -317,6 +318,7 @@ export class BeatSaberRenderer {
     this.applyColorScheme(session?.environment?.colorScheme);
     const patch = session?.environment?.chromaPatch;
     const envName = session?.environment?.environmentName || 'DefaultEnvironment';
+    this._currentEnvName = envName;
     if (patch && (Array.isArray(patch.environment) || patch.materials)) {
       this.stage.build(envName, patch.environment || [], patch.materials || {});
     } else {
@@ -343,9 +345,12 @@ export class BeatSaberRenderer {
         ? packPatch.materials
         : sessPatch?.materials || {};
     const envName = packResult?.environmentName || session.environment?.environmentName || 'DefaultEnvironment';
-    if (envItems.length > 0 || Object.keys(mats).length > 0) {
+    const hasCustom = envItems.length > 0 || Object.keys(mats).length > 0;
+    if (hasCustom) {
+      this._currentEnvName = envName;
       this.stage.build(envName, envItems, mats);
-    } else {
+    } else if (this.stage.hasCustomChroma || envName !== this._currentEnvName) {
+      this._currentEnvName = envName;
       this.stage.build(envName);
     }
     this.requestRedraw();
