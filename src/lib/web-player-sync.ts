@@ -11,6 +11,28 @@ export function normalizeSyncUpcomingSongIds(
   return (ids ?? []).filter((id): id is string => typeof id === "string" && id.length > 0);
 }
 
+export function indexResolvedTracks<T extends Pick<PlayerTrack, "id" | "requestedId">>(
+  cache: Map<string, T>,
+  tracks: readonly T[],
+): void {
+  for (const track of tracks) {
+    cache.set(track.id, track);
+    if (track.requestedId && track.requestedId !== track.id) {
+      cache.set(track.requestedId, track);
+    }
+  }
+}
+
+export function canonicalSyncSongId(
+  songId: string | null | undefined,
+  cache: ReadonlyMap<string, Pick<PlayerTrack, "id">>,
+): string | null {
+  const normalized = catalogItemId(songId);
+  if (!normalized) return null;
+  const hit = cache.get(normalized) ?? (songId ? cache.get(songId) : undefined);
+  return catalogItemId(hit?.id) ?? normalized;
+}
+
 export function queuedUpcomingSongIds(
   items: readonly Pick<PlayerTrack, "id">[] | null | undefined,
   currentSongId: string | null,

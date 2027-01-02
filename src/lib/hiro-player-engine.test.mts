@@ -179,7 +179,6 @@ test("HiroKeyClient 直接请求 /api/player/key、解码 aes128cbc、命中缓�
     buildPlayerKeyUrl("/api/player/key", "1001", "skd://itunes.apple.com/P1/s1/e1"),
   );
 
-  // 缓存命中不再发请求；forceRefresh 强刷重拉
   await client.getKey("1001", "skd://itunes.apple.com/P1/s1/e1");
   assert.equal(seenUrls.length, 2);
   await client.getKey("1001", "skd://itunes.apple.com/P1/s1/e1", { forceRefresh: true });

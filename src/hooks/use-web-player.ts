@@ -24,6 +24,8 @@ import {
   type PlayerTrack,
 } from "@/lib/web-player";
 import {
+  canonicalSyncSongId,
+  indexResolvedTracks,
   isSyncEpochCurrent,
   normalizeSyncUpcomingSongIds,
   planSyncUpcomingQueue,
@@ -399,7 +401,7 @@ export function useWebPlayerState(): WebPlayer {
     const tracks = await fetchCatalogTracks(targetItem);
     if (tracks.length > 0) {
       setCachedPlaylist(targetItem.id, tracks);
-      for (const track of tracks) trackMetaCacheRef.current.set(track.id, track);
+      indexResolvedTracks(trackMetaCacheRef.current, tracks);
     }
     return tracks;
   }, []);
@@ -411,7 +413,7 @@ export function useWebPlayerState(): WebPlayer {
       if (missing.length > 0) {
         try {
           const fetched = await fetchCatalogSongs(missing);
-          for (const track of fetched) cache.set(track.id, track);
+          indexResolvedTracks(cache, fetched);
         } catch {
           // 目录查询失败不阻断一起听，回退到广播元数据占位。
         }
@@ -766,7 +768,8 @@ export function useWebPlayerState(): WebPlayer {
                 const latest = syncSourceRef.current;
                 if (latest.track?.state === "playing" && latest.songId) return;
                 const local = catalogItemId(engine.currentTrackId);
-                if (latest.songId && local && latest.songId !== local) return;
+                const latestCanonical = canonicalSyncSongId(latest.songId, trackMetaCacheRef.current);
+                if (latestCanonical && local && latestCanonical !== local) return;
                 if (isPlaybackActiveState(engine.state)) engine.pause();
               });
             }, 3_500);
@@ -785,12 +788,14 @@ export function useWebPlayerState(): WebPlayer {
           const hostPosition = trackPositionMs(track, Date.now());
           const local = catalogItemId(engine.currentTrackId);
           const joining = !syncHasFollowedRef.current;
+          const initialCanonicalHostId =
+            canonicalSyncSongId(hostSongId, trackMetaCacheRef.current) ?? hostSongId;
 
           // 本地可能沿预排队列先切歌，不能让晚到的歌尾旧锚点把它拉回上一首。
-          if (local && local !== hostSongId && !track.repeatOne) {
+          if (local && local !== initialCanonicalHostId && !track.repeatOne) {
             const staleTail = shouldKeepNaturalNext({
               queueItems: activeQueueRef.current,
-              hostSongId,
+              hostSongId: initialCanonicalHostId,
               localSongId: local,
               hostPositionMs: hostPosition,
               hostDurationMs: track.durationMs,
@@ -805,26 +810,31 @@ export function useWebPlayerState(): WebPlayer {
             ? []
             : normalizeSyncUpcomingSongIds(source.upcomingSongIds);
           const desiredIds = [hostSongId, ...desiredUpcoming];
+          const canonicalUpcoming = desiredUpcoming.map(
+            (id) => canonicalSyncSongId(id, trackMetaCacheRef.current) ?? id,
+          );
 
           let syncTracks = activeQueueRef.current;
           const needsQueueRebuild =
-            local !== hostSongId ||
-            !planSyncUpcomingQueue(syncTracks, hostSongId, desiredUpcoming).matches ||
-            mediaItemIndex(syncTracks, hostSongId) < 0;
+            local !== initialCanonicalHostId ||
+            !planSyncUpcomingQueue(syncTracks, initialCanonicalHostId, canonicalUpcoming).matches ||
+            mediaItemIndex(syncTracks, initialCanonicalHostId) < 0;
 
           if (needsQueueRebuild) {
             syncTracks = await resolveTracksByIds(desiredIds, source);
             if (!syncIsCurrent(generation, revision)) return;
           }
 
-          const hostIdx = Math.max(0, mediaItemIndex(syncTracks, hostSongId));
+          const canonicalHostId =
+            canonicalSyncSongId(hostSongId, trackMetaCacheRef.current) ?? hostSongId;
+          const hostIdx = Math.max(0, mediaItemIndex(syncTracks, canonicalHostId));
           const hostTrack = syncTracks[hostIdx] ?? fallbackTrackForSync(hostSongId, source);
           const syncItem = syncItemRef.current ?? syncItemForSource(source);
 
-          if (local !== hostSongId) {
+          if (local !== canonicalHostId) {
             syncReadySongIdRef.current = null;
             const wantPlay = track.state === "playing";
-            const songChanged = syncAlignedSongIdRef.current !== hostSongId;
+            const songChanged = syncAlignedSongIdRef.current !== canonicalHostId;
             const latestHostPos = trackPositionMs(syncSourceRef.current.track ?? track, Date.now());
             const startAtPos =
               !wantPlay ||
@@ -852,9 +862,9 @@ export function useWebPlayerState(): WebPlayer {
               syncLagMsRef.current = 0;
             }
 
-            syncReadySongIdRef.current = hostSongId;
+            syncReadySongIdRef.current = canonicalHostId;
             syncHasFollowedRef.current = true;
-            syncAlignedSongIdRef.current = hostSongId;
+            syncAlignedSongIdRef.current = canonicalHostId;
             setStatus("ready");
             return;
           }
@@ -879,9 +889,9 @@ export function useWebPlayerState(): WebPlayer {
               await engine.seekTo(targetMs / 1000);
             }
             if (!syncIsCurrent(generation, revision)) return;
-            syncReadySongIdRef.current = hostSongId;
+            syncReadySongIdRef.current = canonicalHostId;
             syncHasFollowedRef.current = true;
-            syncAlignedSongIdRef.current = hostSongId;
+            syncAlignedSongIdRef.current = canonicalHostId;
             syncLagMsRef.current = 0;
             setStatus("ready");
             return;
@@ -897,7 +907,7 @@ export function useWebPlayerState(): WebPlayer {
             syncSourceRef.current.track ?? track,
             Date.now(),
           );
-          const songChanged = syncAlignedSongIdRef.current !== hostSongId;
+          const songChanged = syncAlignedSongIdRef.current !== canonicalHostId;
           const mustAlign =
             joining ||
             (songChanged && shouldSeekAfterTrackChange(track.positionMs, 5_000)) ||
@@ -918,9 +928,9 @@ export function useWebPlayerState(): WebPlayer {
           }
           if (!syncIsCurrent(generation, revision)) return;
 
-          syncReadySongIdRef.current = hostSongId;
+          syncReadySongIdRef.current = canonicalHostId;
           syncHasFollowedRef.current = true;
-          syncAlignedSongIdRef.current = hostSongId;
+          syncAlignedSongIdRef.current = canonicalHostId;
           setStatus("ready");
         } catch (caught) {
           if (!syncIsCurrent(generation, revision)) return;
@@ -954,7 +964,7 @@ export function useWebPlayerState(): WebPlayer {
       if (!engine || !syncIsCurrent(generation, revision)) return;
       const source = syncSourceRef.current;
       const track = source.track;
-      const songId = source.songId;
+      const songId = canonicalSyncSongId(source.songId, trackMetaCacheRef.current);
       if (!track || !songId || track.state !== "playing") return;
       if (syncReadySongIdRef.current !== songId) return;
       if (catalogItemId(engine.currentTrackId) !== songId) return;
@@ -976,12 +986,13 @@ export function useWebPlayerState(): WebPlayer {
       void runExclusive(async () => {
         if (!syncIsCurrent(generation, revision)) return;
         const latest = syncSourceRef.current;
+        const latestSongId = canonicalSyncSongId(latest.songId, trackMetaCacheRef.current);
         if (
           !latest.track ||
-          !latest.songId ||
+          !latestSongId ||
           latest.track.state !== "playing" ||
-          syncReadySongIdRef.current !== latest.songId ||
-          catalogItemId(engine.currentTrackId) !== latest.songId
+          syncReadySongIdRef.current !== latestSongId ||
+          catalogItemId(engine.currentTrackId) !== latestSongId
         ) {
           return;
         }

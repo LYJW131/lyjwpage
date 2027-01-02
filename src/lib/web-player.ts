@@ -36,6 +36,7 @@ export type AudioQualityInfo = {
 
 export type PlayerTrack = {
   id: string;
+  requestedId?: string;
   name: string;
   artistName: string;
   albumName: string;

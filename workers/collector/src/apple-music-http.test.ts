@@ -107,12 +107,34 @@ test("player key proxy forwards via HIRO_MANAGER Service Binding with visitor IP
     );
   }
 
-  // 未配置 Service Binding 且非回环地址时回 503，不走公网 HTTP 转发
   const unconfigured = await serveAppleMusic(
     new Request(`${SITE}/api/player/key?adamId=12345&uri=skd://x`, { headers: { Origin: SITE } }),
     { ...gatewayEnv(), HIRO_MANAGER_URL: "https://hm.amdl.dev" } as Env,
   );
   assert.equal(unconfigured.status, 503);
+
+  const limitedEnv = {
+    ...gatewayEnv(),
+    ALLOWED_ORIGINS: `${SITE},https://lyjw131.com`,
+    HIRO_MANAGER: {
+      fetch: async () =>
+        new Response(JSON.stringify({ code: 429, msg: "busy" }), {
+          status: 429,
+          headers: { "Content-Type": "application/json; charset=utf-8", "Retry-After": "8" },
+        }),
+    },
+  } as unknown as Env;
+  const limited = await serveAppleMusic(
+    new Request(`${SITE}/api/player/key?adamId=12345&uri=skd://x`, {
+      headers: { Origin: "https://lyjw131.com" },
+    }),
+    limitedEnv,
+  );
+  assert.equal(limited.status, 429);
+  assert.equal(limited.headers.get("Access-Control-Allow-Origin"), "https://lyjw131.com");
+  assert.equal(limited.headers.get("Retry-After"), "8");
+  assert.equal(limited.headers.get("Access-Control-Expose-Headers"), "Retry-After");
+  assert.equal(limited.headers.get("Cache-Control"), "no-store");
 });
 
 test("player key proxy falls back to local loopback HIRO_MANAGER_URL for dev", async () => {

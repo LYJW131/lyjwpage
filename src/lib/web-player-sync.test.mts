@@ -2,6 +2,8 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import {
+  canonicalSyncSongId,
+  indexResolvedTracks,
   isSyncEpochCurrent,
   normalizeSyncUpcomingSongIds,
   planSyncUpcomingQueue,
@@ -111,4 +113,21 @@ test("总时长未知时不能认定旧锚点位于歌尾", () => {
     }),
     false,
   );
+});
+
+test("目录返回规范化 catalogId 与请求 ID 不同时，缓存同时按原始请求 ID 索引且同步对齐使用规范 ID", () => {
+  const cache = new Map<string, { id: string; requestedId?: string; enhancedHls: string }>();
+  indexResolvedTracks(cache, [
+    { id: "2200", requestedId: "22", enhancedHls: "https://cdn.example/22.m3u8" },
+    { id: "11", enhancedHls: "https://cdn.example/11.m3u8" },
+  ]);
+
+  assert.equal(cache.get("22")?.id, "2200");
+  assert.equal(cache.get("22")?.enhancedHls, "https://cdn.example/22.m3u8");
+  assert.equal(cache.get("2200")?.id, "2200");
+  assert.equal(canonicalSyncSongId("22", cache), "2200");
+  assert.equal(canonicalSyncSongId("i.22", cache), "2200");
+  assert.equal(canonicalSyncSongId("11", cache), "11");
+  assert.equal(canonicalSyncSongId("99", cache), "99");
+  assert.equal(canonicalSyncSongId(null, cache), null);
 });

@@ -122,7 +122,10 @@ export async function proxyPlayerKey(
   headers.set("Content-Type", upstream.headers.get("Content-Type") || "application/json; charset=utf-8");
   headers.set("Cache-Control", upstream.ok ? "private, max-age=300" : "no-store");
   const retryAfter = upstream.headers.get("Retry-After");
-  if (retryAfter) headers.set("Retry-After", retryAfter);
+  if (retryAfter) {
+    headers.set("Retry-After", retryAfter);
+    headers.set("Access-Control-Expose-Headers", "Retry-After");
+  }
 
   return new Response(upstream.body, {
     status: upstream.status,

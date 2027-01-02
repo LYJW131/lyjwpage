@@ -168,10 +168,10 @@ test("resolveCatalogSongs 保留输入顺序与重复、携带 extend=extendedAs
   }) as typeof fetch;
 
   const tracks = await resolveCatalogSongs(["22", "11", "22"], "cn");
-  assert.deepEqual(tracks.map((t) => [t.id, t.name, t.storefront, t.enhancedHls]), [
-    ["2200", "JP Song", "jp", "https://cdn.example/22.m3u8"],
-    ["11", "CN Song", "cn", "https://cdn.example/11.m3u8"],
-    ["2200", "JP Song", "jp", "https://cdn.example/22.m3u8"],
+  assert.deepEqual(tracks.map((t) => [t.id, t.requestedId ?? null, t.name, t.storefront, t.enhancedHls]), [
+    ["2200", "22", "JP Song", "jp", "https://cdn.example/22.m3u8"],
+    ["11", null, "CN Song", "cn", "https://cdn.example/11.m3u8"],
+    ["2200", "22", "JP Song", "jp", "https://cdn.example/22.m3u8"],
   ]);
 });
 

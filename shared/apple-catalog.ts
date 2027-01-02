@@ -5,6 +5,7 @@ import type { ListeningItem } from "@shared/types";
 
 export type CatalogTrack = {
   id: string;
+  requestedId?: string;
   name: string;
   artistName: string;
   albumName: string;
@@ -240,7 +241,11 @@ export async function resolveCatalogSongs(
   }
 
   return valid
-    .map((id) => resolved.get(id))
+    .map((id) => {
+      const track = resolved.get(id);
+      if (!track) return undefined;
+      return track.id === id ? track : { ...track, requestedId: id };
+    })
     .filter((track): track is CatalogTrack => track !== undefined);
 }
 

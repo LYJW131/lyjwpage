@@ -5,6 +5,7 @@ import {
   isPlayerPrefixPath,
 } from "@shared/apple-music-paths";
 import { IMAGE_PATH_PREFIX } from "@shared/asset-url";
+import { getCorsHeaders, type OriginEnv } from "@shared/http-origins";
 import { LIVE_SOCKET_PATH } from "@shared/live-heartbeat";
 import { lagViewKeyByPath, STATUS_VIEWS, type LagViewKey } from "@shared/status-views";
 import { APP_VERSION_PATH } from "@/lib/app-version";
@@ -160,6 +161,24 @@ export function archivedAssetHeaders(object: {
   headers.set("Cache-Control", IMMUTABLE_ASSET_CACHE_CONTROL);
   headers.set("Content-Length", String(object.size));
   return headers;
+}
+
+export function gatewayRateLimitResponse(
+  request: Request,
+  env: OriginEnv,
+  retryAfterSeconds?: number,
+): Response {
+  const headers = getCorsHeaders(request, env);
+  headers.set("Cache-Control", NO_STORE);
+  headers.set("Content-Type", "application/json; charset=utf-8");
+  if (retryAfterSeconds !== undefined) {
+    headers.set("Retry-After", String(retryAfterSeconds));
+    headers.set("Access-Control-Expose-Headers", "Retry-After");
+  }
+  return new Response(JSON.stringify({ code: 429, msg: "Too many requests" }), {
+    status: 429,
+    headers,
+  });
 }
 
 export function classifyGatewayRequest(method: string, pathname: string): GatewayClass {
