@@ -1,3 +1,4 @@
+import { BEATSABER_INGEST_INTERNAL_PATH } from "@shared/beatsaber-protocol";
 import { enrichCommand, type EnrichedCommand } from "@shared/command-enrichment";
 import { writeAppleMusicCredentials } from "@shared/credentials";
 import type { OtlpCodingSource } from "@shared/coding-usage-sources";
@@ -105,7 +106,7 @@ async function handleQuestSocket(request: Request, env: Env): Promise<Response> 
   if (request.headers.get("Upgrade")?.trim().toLowerCase() !== "websocket") {
     return jsonResponse({ ok: false, error: "需要 WebSocket 升级" }, { status: 426 });
   }
-  return env.CORE.fetch(new Request("https://core/quest", { headers: { Upgrade: "websocket" } }));
+  return env.CORE.fetch(new Request(`https://core${BEATSABER_INGEST_INTERNAL_PATH}`, { headers: { Upgrade: "websocket" } }));
 }
 
 async function handleIngest(
