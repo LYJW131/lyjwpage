@@ -1,6 +1,3 @@
-// Pure v2 protocol decoder, BPM beat clock, chart lookahead extraction,
-// visual note/chain/bomb merge, and cover/socket validation (zero DOM or Three.js).
-
 import { withChartBombs } from './bombs.js';
 import { buildChainLayout } from './chains.js';
 
@@ -77,7 +74,6 @@ export function resolveSocketUrl(socketUrl, baseHref) {
   }
 }
 
-// Piecewise-linear beat <-> seconds mapping honoring chart bpmEvents.
 export function createBeatClock(baseBpm, bpmEvents = []) {
   const safeBase = Number.isFinite(baseBpm) && baseBpm > 0 ? baseBpm : 130;
   const changes = (Array.isArray(bpmEvents) ? bpmEvents : [])
@@ -131,7 +127,6 @@ export function createBeatClock(baseBpm, bpmEvents = []) {
   return { bpm: safeBase, segments, beatToTime, timeToBeat };
 }
 
-// Normalize v3/Chroma lighting events including optional v3 float intensity (f) and colorBoost events.
 export function normalizeLightEvents(source) {
   if (!source) return [];
   const events = (Array.isArray(source.basicBeatmapEvents) ? source.basicBeatmapEvents : []).map((e) => {

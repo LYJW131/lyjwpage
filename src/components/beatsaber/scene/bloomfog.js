@@ -1,8 +1,3 @@
-// Real 2-Pass Wide-FOV HDR BloomFog Pipeline for Three.js WebGL2.
-// Renders Layer 1 light emitters with a +20 deg wider FOV camera into an offscreen
-// HDR HalfFloat render target, applies threshold + border vignette, then runs a
-// 6-level 13-tap downsample + 9-tap tent upsample blur pyramid for `uBloomFogTex`.
-
 import * as THREE from 'three';
 
 export const LAYER_MAIN = 0;
@@ -118,7 +113,6 @@ void main() {
 }
 `;
 
-// 13-tap Call-of-Duty energy-preserving downsample filter (eliminates box-blur ringing)
 const DOWNSAMPLE_FRAG = /* glsl */ `
 uniform sampler2D tInput;
 uniform vec2 uTexelSize;
@@ -152,7 +146,6 @@ void main() {
 }
 `;
 
-// 9-tap tent upsample blended with the current mip level
 const UPSAMPLE_FRAG = /* glsl */ `
 uniform sampler2D tLow;
 uniform sampler2D tHigh;
@@ -264,7 +257,6 @@ void main() {
   vec3 dir = normalize(vRayDir);
   float y = dir.y;
 
-  // Deep cosmic-arena vertical gradient (smooth cubic, zero sharp horizon cut)
   float upT = smoothstep(-0.04, 0.65, y);
   float downT = 1.0 - smoothstep(-0.55, 0.05, y);
   vec3 voidCol = mix(uVoidHorizonColor, uVoidTopColor, upT);
@@ -275,7 +267,6 @@ void main() {
   if (uCloudSky) voidCol = cloudSky(dir);
   else voidCol += uHorizonLight * exp(-dot(spot, spot)) * max(0.0, -dir.z);
 
-  // Sample real wide-FOV HDR BloomFog glow
   vec2 fogUV = bsConvertFogUV(vScreenUV);
   gl_FragColor = vec4(voidCol + bsSampleBloomFog(fogUV), 1.0);
 }
@@ -485,7 +476,6 @@ export class BloomFogPipeline {
     renderer.autoClear = true;
     renderer.setClearColor(0x000000, 0);
 
-    // Pass 1: Render Layer 1 light emitters into wide-FOV HDR capture RT
     const prevBg = scene.background;
     scene.background = null;
     renderer.setRenderTarget(this._captureRT);
@@ -493,13 +483,11 @@ export class BloomFogPipeline {
     renderer.render(scene, this.fogCamera);
     scene.background = prevBg;
 
-    // Pass 2: Prepass threshold + edge vignette -> downRT[0]
     this._prepassMat.uniforms.tSource.value = this._captureRT.texture;
     this._quadMesh.material = this._prepassMat;
     renderer.setRenderTarget(this._downRTs[0]);
     renderer.render(this._quadScene, this._quadCam);
 
-    // Pass 3: 13-tap downsample pyramid
     this._quadMesh.material = this._downMat;
     for (let i = 1; i < this.levels; i++) {
       const prev = this._downRTs[i - 1];
@@ -509,7 +497,6 @@ export class BloomFogPipeline {
       renderer.render(this._quadScene, this._quadCam);
     }
 
-    // Pass 4: 9-tap tent upsample back to level 0
     this._quadMesh.material = this._upMat;
     let srcTex = this._downRTs[this.levels - 1].texture;
     let srcW = this._downRTs[this.levels - 1].width;

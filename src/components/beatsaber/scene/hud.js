@@ -1,6 +1,3 @@
-// Live scoring timeline, hand swing speed/acceleration traces, and DOM HUD binding.
-// Strictly scoped inside `host`, English-only visible UI, and zero HTML injection.
-
 import { validateCoverDataUrl } from './protocol.js';
 import { SWING_WINDOW, emptyScore, eventTime, scoreEvent, scoreEvents } from './score.js';
 

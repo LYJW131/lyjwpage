@@ -3,12 +3,18 @@ import { test } from 'node:test';
 import { DoubleSide, Mesh, MeshBasicMaterial, PerspectiveCamera, Raycaster, Scene, Vector3, Vector4 } from 'three';
 
 import { ARC_RADIUS, createArcGeometry } from '@/components/beatsaber/scene/arcs.js';
+import {
+  MODEL_BASE,
+  MODEL_FILES,
+  loadSceneObjTexts,
+  resetObjTextCache,
+} from '@/components/beatsaber/scene/assets.js';
 import { LiveAudioEngine } from '@/components/beatsaber/scene/audio.js';
 import { BloomFogPipeline } from '@/components/beatsaber/scene/bloomfog.js';
 import { readBombs, withChartBombs } from '@/components/beatsaber/scene/bombs.js';
 import { buildChainLayout } from '@/components/beatsaber/scene/chains.js';
 import { ScoreTimeline, describeEvent } from '@/components/beatsaber/scene/hud.js';
-import { mountScene } from '@/components/beatsaber/scene/index.js';
+import { mountScene, preloadSceneAssets } from '@/components/beatsaber/scene/index.js';
 import {
   BINARY_FRAME_MAGIC,
   BINARY_HEADER_BYTES,
@@ -137,6 +143,7 @@ class MockWebSocket {
 
 test('scene entrypoint imports without side effects and handles invalid host safely', () => {
   assert.equal(typeof mountScene, 'function');
+  assert.equal(typeof preloadSceneAssets, 'function');
   const errors: string[] = [];
   const dispose = mountScene(null as unknown as HTMLElement, {
     socketUrl: '/api/beatsaber/live',
@@ -145,6 +152,72 @@ test('scene entrypoint imports without side effects and handles invalid host saf
   assert.equal(typeof dispose, 'function');
   assert.equal(errors.length, 1);
   dispose();
+});
+
+test('preloadSceneAssets fetches only 5 OBJ files with timeouts, recovers on failure, and avoids duplicates', async (t) => {
+  resetObjTextCache();
+  const origFetch = globalThis.fetch;
+  t.after(() => {
+    globalThis.fetch = origFetch;
+    resetObjTextCache();
+  });
+
+  const calls: Array<{ url: string; hasSignal: boolean }> = [];
+  let failQuestOnce = true;
+
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = String(input);
+    calls.push({ url, hasSignal: init?.signal instanceof AbortSignal });
+    if (failQuestOnce && url.endsWith('/quest.obj')) {
+      failQuestOnce = false;
+      return new Response('unavailable', { status: 503 });
+    }
+    return new Response(`o ${url}\n`, { status: 200 });
+  }) as typeof fetch;
+
+  // First preload encounters a transient 503 on quest.obj: settles silently, keeps the 4 OK entries, evicts the failed one.
+  await preloadSceneAssets();
+  assert.equal(calls.length, MODEL_FILES.length);
+  assert.ok(calls.every((c) => c.url.startsWith(`${MODEL_BASE}/`) && c.hasSignal));
+  assert.ok(calls.every((c) => !c.url.includes('/sounds/')));
+
+  // Subsequent mount load retries ONLY quest.obj and reuses the 4 cached entries.
+  const texts = await loadSceneObjTexts();
+  assert.equal(texts.length, MODEL_FILES.length);
+  assert.equal(calls.length, MODEL_FILES.length + 1);
+  assert.equal(calls.at(-1)?.url, `${MODEL_BASE}/quest.obj`);
+
+  // Clean preload -> mount path makes exactly 5 OBJ requests total with zero duplicates.
+  resetObjTextCache();
+  calls.length = 0;
+  await preloadSceneAssets();
+  assert.equal(calls.length, MODEL_FILES.length);
+  const reused = await loadSceneObjTexts();
+  assert.equal(reused.length, MODEL_FILES.length);
+  assert.equal(calls.length, MODEL_FILES.length);
+});
+
+test('LiveAudioEngine fetches hit sound bytes with timeout only when explicitly requested', async (t) => {
+  const origFetch = globalThis.fetch;
+  const calls: Array<{ url: string; hasSignal: boolean }> = [];
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    calls.push({ url: String(input), hasSignal: init?.signal instanceof AbortSignal });
+    return new Response(new Uint8Array([1, 2, 3, 4]), { status: 200 });
+  }) as typeof fetch;
+  t.after(() => {
+    globalThis.fetch = origFetch;
+  });
+
+  const audio = new LiveAudioEngine('/beatsaber/sounds-test');
+  assert.equal(calls.length, 0);
+  await audio._fetchHitSoundBytes();
+  assert.equal(calls.length, 2);
+  assert.ok(calls.every((c) => c.hasSignal));
+  assert.deepEqual(
+    calls.map((c) => c.url),
+    ['/beatsaber/sounds-test/hit.wav', '/beatsaber/sounds-test/tick.ogg'],
+  );
+  audio.dispose();
 });
 
 test('decodePoseBatch decodes live and catchup batches including unaligned slices', () => {

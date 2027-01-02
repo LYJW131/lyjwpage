@@ -1,11 +1,11 @@
 /* global window, requestAnimationFrame, cancelAnimationFrame, ResizeObserver */
-// Side-effect-free dynamic entrypoint for the Beat Saber 3D live spectator scene.
-// Strictly scoped to the provided `host` element; synchronously returns a full dispose().
-
+import { preloadSceneAssets } from './assets.js';
 import { LiveAudioEngine } from './audio.js';
 import { LiveHud } from './hud.js';
 import { BeatSaberRenderer } from './renderer.js';
 import { LiveStreamState } from './stream.js';
+
+export { preloadSceneAssets };
 
 const SFX_CYCLE = ['off', 'saber', 'tick'];
 const SFX_LABELS = {

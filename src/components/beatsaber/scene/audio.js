@@ -1,8 +1,5 @@
 /* global window */
-// Web Audio hit SFX engine for live spectating (no music playback, no autoplay).
-// Starts muted ('off') and creates/unlocks AudioContext only on an explicit user gesture.
-// Shapes MIT BeatLeader hit samples through a Quest-calibrated airy laser-slice EQ
-// + soft limiter, with procedural non-musical synthesis fallbacks (e.g. WebKit without OGG).
+import { fetchWithTimeout } from './assets.js';
 
 const DEFAULT_SOUND_BASE = '/beatsaber/sounds';
 const sfxBytesCache = new Map();
@@ -10,14 +7,15 @@ const sfxBytesCache = new Map();
 function fetchSoundBytes(url) {
   const cached = sfxBytesCache.get(url);
   if (cached) return cached;
-  const pending = fetch(url)
+  const pending = Promise.resolve()
+    .then(() => fetchWithTimeout(url))
     .then((r) => (r.ok ? r.arrayBuffer() : null))
     .then((buf) => {
-      if (!buf) sfxBytesCache.delete(url);
+      if (!buf && sfxBytesCache.get(url) === pending) sfxBytesCache.delete(url);
       return buf;
     })
     .catch(() => {
-      sfxBytesCache.delete(url);
+      if (sfxBytesCache.get(url) === pending) sfxBytesCache.delete(url);
       return null;
     });
   sfxBytesCache.set(url, pending);
@@ -70,7 +68,6 @@ export class LiveAudioEngine {
       this.masterGain.gain.value = 0.95;
       this.masterGain.connect(this.ctx.destination);
 
-      // Soft broadcast limiter prevents stream stacking spikes.
       this.hitLimiter = this.ctx.createDynamicsCompressor();
       this.hitLimiter.threshold.value = -12;
       this.hitLimiter.knee.value = 14;
@@ -182,7 +179,6 @@ export class LiveAudioEngine {
     return buf;
   }
 
-  // Gentle muted low thud for bad cuts (zero harsh clipping).
   _createSoftBadCutBuffer(ctx) {
     const sr = ctx.sampleRate;
     const len = Math.floor(sr * 0.095);

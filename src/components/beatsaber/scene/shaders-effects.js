@@ -1,6 +1,3 @@
-// Saber blade/trail, stage fixture, volumetric laser, crystal wall,
-// V3 flowing arc, cut slash flash, and ACES filmic dither output shaders.
-
 import * as THREE from 'three';
 import { ARC_RADIUS } from './arcs.js';
 import { BLOOM_FOG_GLSL } from './bloomfog.js';

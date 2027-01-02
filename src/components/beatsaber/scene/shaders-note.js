@@ -1,6 +1,3 @@
-// Procedural beveled note geometry, solid chain-link slab geometry,
-// recessed lacquered note shader, and SDF-clipped cut cross-section cap shader.
-
 import * as THREE from 'three';
 import { BLOOM_FOG_GLSL } from './bloomfog.js';
 
@@ -205,7 +202,6 @@ export function createNoteMaterial(bloomFogUniforms, lightUniforms, colorHex, op
       varying vec3 vLocalNormal;
       varying vec4 vClipPos;
 
-      // Project the reflected ray into the wide stage-light pass.
       vec3 stageReflection(vec3 R, vec3 front) {
         vec3 ray = R - 2.0 * max(dot(R, front), 0.0) * front;
         vec4 clip = uStageProjection * vec4(ray, 0.0);
@@ -218,7 +214,6 @@ export function createNoteMaterial(bloomFogUniforms, lightUniforms, colorHex, op
         return mix(texture2D(uStageImage, uv).rgb, bsSampleBloomFog(uv), blur) * coverage;
       }
 
-      // Closest point on a finite light segment to the reflected view ray.
       vec2 lineLight(vec3 N, vec3 R, vec3 start, vec3 axis, float reach) {
         vec3 a = start - vWorldPos;
         vec3 perp = axis - R * dot(axis, R);
@@ -341,7 +336,6 @@ export function createNoteMaterial(bloomFogUniforms, lightUniforms, colorHex, op
   });
 }
 
-// Cap fills the open plane between the clipped shell walls.
 export function createCutCapMaterial(colorHex) {
   return new THREE.ShaderMaterial({
     side: THREE.DoubleSide,

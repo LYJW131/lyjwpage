@@ -1,7 +1,4 @@
 /* global document */
-// Shared light uniforms, procedural runway PBR textures, architectural platform
-// shader, and barrel re-exports for note/effect shaders.
-
 import * as THREE from 'three';
 import { BLOOM_FOG_GLSL } from './bloomfog.js';
 import {

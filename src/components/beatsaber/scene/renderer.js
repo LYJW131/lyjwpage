@@ -1,8 +1,4 @@
 /* global window */
-// Three.js WebGL2 Beat Saber Renderer:
-// orchestrates HDR MSAA EffectComposer, BloomFog, Stage, Avatar, Effects,
-// Camera Rigs, OrbitControls, cached OBJ asset loading, and complete GPU disposal.
-
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { OBJLoader } from 'three/addons/loaders/OBJLoader.js';
@@ -11,6 +7,7 @@ import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
 import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js';
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
 
+import { loadSceneObjTexts } from './assets.js';
 import { BeatSaberAvatar, bsPoseToThree } from './avatar.js';
 import { BloomFogPipeline, LAYER_MAIN } from './bloomfog.js';
 import { BeatSaberEffects } from './effects.js';
@@ -25,30 +22,6 @@ import {
 import { BeatSaberStage, reflectOnRunway } from './stage.js';
 
 export { bsPoseToThree };
-
-const MODEL_BASE = '/beatsaber/models';
-const MODEL_FILES = ['arrow.obj', 'dot.obj', 'mine.obj', 'sliderhead.obj', 'quest.obj'];
-
-// Cache immutable OBJ text across remounts so re-entry avoids redundant fetches
-// while every WebGL mount still owns and disposes its own BufferGeometries.
-const objTextCache = new Map();
-
-function fetchObjText(file) {
-  const url = `${MODEL_BASE}/${file}`;
-  const cached = objTextCache.get(url);
-  if (cached) return cached;
-  const pending = fetch(url)
-    .then((res) => {
-      if (!res.ok) throw new Error(`Failed to fetch ${url} (${res.status})`);
-      return res.text();
-    })
-    .catch((err) => {
-      objTextCache.delete(url);
-      throw err;
-    });
-  objTextCache.set(url, pending);
-  return pending;
-}
 
 function parseFirstGeometry(loader, text) {
   const grp = loader.parse(text);
@@ -288,7 +261,7 @@ export class BeatSaberRenderer {
   }
 
   async loadAssets() {
-    const texts = await Promise.all(MODEL_FILES.map((file) => fetchObjText(file)));
+    const texts = await loadSceneObjTexts();
     if (this.disposed) return;
 
     const loader = new OBJLoader();

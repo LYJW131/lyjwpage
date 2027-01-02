@@ -1,23 +1,13 @@
-/* global window */
-// WebSocket v2 viewer transport and 0.6s jitter-buffered playback state machine.
-// Handles binary pose batches (kind 1 live, kind 2 catchup), JSON control messages
-// (snapshot, session_start, notes, state, stats, viewers, pong), reconnect backoff,
-// song switches, pause/resume, end drain, and clean teardown.
-
 import {
   BINARY_KIND_POSE_CATCHUP,
   FRAME_STRIDE,
   buildVisualLayout,
   decodePoseBatch,
   extractChartData,
-  resolveSocketUrl,
 } from './protocol.js';
+import { LiveSocketTransport } from './stream-socket.js';
 
 export const DEFAULT_TARGET_LAG_SEC = 0.6;
-const PING_INTERVAL_MS = 5000;
-const MAX_BACKOFF_MS = 4000;
-const BASE_BACKOFF_MS = 600;
-const ERROR_NOTIFY_AFTER_FAILURES = 3;
 
 export function computeTargetLag(session) {
   const batchSec = (session?.chunkDurationMs || 50) / 1000;
@@ -31,16 +21,10 @@ export class LiveStreamState {
   constructor(opts = {}) {
     this.now = opts.now ?? (() => performance.now());
     this.epoch = opts.epoch ?? (() => Date.now());
-    this.createWebSocket =
-      opts.createWebSocket ?? ((url) => new WebSocket(url));
-    this.setTimeoutFn = opts.setTimeoutFn ?? ((fn, ms) => setTimeout(fn, ms));
-    this.clearTimeoutFn = opts.clearTimeoutFn ?? ((id) => clearTimeout(id));
-    this.setIntervalFn = opts.setIntervalFn ?? ((fn, ms) => setInterval(fn, ms));
-    this.clearIntervalFn = opts.clearIntervalFn ?? ((id) => clearInterval(id));
     this.callbacks = opts.callbacks ?? {};
 
-    this.status = 'idle'; // 'idle' | 'live' | 'paused' | 'ended'
-    this.wsState = 'closed'; // 'connecting' | 'open' | 'reconnecting' | 'closed'
+    this.status = 'idle';
+    this.wsState = 'closed';
     this.session = null;
     this.chartData = extractChartData(null);
     this.stats = {
@@ -87,141 +71,25 @@ export class LiveStreamState {
     this.targetLagSec = DEFAULT_TARGET_LAG_SEC;
     this.rttMs = 0;
 
-    this._ws = null;
-    this._detachWs = null;
-    this._pingTimer = null;
-    this._reconnectTimer = null;
-    this._reconnectAttempt = 0;
-    this._consecutiveFailures = 0;
-    this._openedAtLeastOnce = false;
-    this._resolvedUrl = null;
-    this._disposed = false;
+    this._transport = new LiveSocketTransport({
+      epoch: this.epoch,
+      createWebSocket: opts.createWebSocket,
+      setTimeoutFn: opts.setTimeoutFn,
+      clearTimeoutFn: opts.clearTimeoutFn,
+      setIntervalFn: opts.setIntervalFn,
+      clearIntervalFn: opts.clearIntervalFn,
+      onBinary: (buf) => this.handleBinaryPoseBatch(buf),
+      onText: (text) => this.handleJsonMessage(text),
+      onStateChange: (state) => {
+        this.wsState = state;
+        this.callbacks.onConnectionChange?.(state);
+      },
+      onError: (msg) => this.callbacks.onError?.(msg),
+    });
   }
 
   connect(socketUrl) {
-    if (this._disposed) return false;
-    const baseHref = typeof window !== 'undefined' ? window.location?.href : undefined;
-    const resolved = resolveSocketUrl(socketUrl, baseHref);
-    if (!resolved) {
-      this.wsState = 'closed';
-      this.callbacks.onError?.('Invalid live stream URL.');
-      return false;
-    }
-    this._resolvedUrl = resolved;
-    this._openSocket();
-    return true;
-  }
-
-  _clearTimers() {
-    if (this._reconnectTimer != null) {
-      this.clearTimeoutFn(this._reconnectTimer);
-      this._reconnectTimer = null;
-    }
-    if (this._pingTimer != null) {
-      this.clearIntervalFn(this._pingTimer);
-      this._pingTimer = null;
-    }
-  }
-
-  _closeCurrentSocket() {
-    if (this._detachWs) {
-      this._detachWs();
-      this._detachWs = null;
-    }
-    if (this._ws) {
-      const old = this._ws;
-      this._ws = null;
-      try {
-        old.close();
-      } catch {}
-    }
-  }
-
-  _openSocket() {
-    if (this._disposed || !this._resolvedUrl) return;
-    this._clearTimers();
-    this._closeCurrentSocket();
-
-    this.wsState = this._openedAtLeastOnce ? 'reconnecting' : 'connecting';
-    this.callbacks.onConnectionChange?.(this.wsState);
-
-    let ws;
-    try {
-      ws = this.createWebSocket(this._resolvedUrl);
-    } catch {
-      this.wsState = 'closed';
-      this.callbacks.onError?.('Unable to open live stream connection.');
-      return;
-    }
-
-    ws.binaryType = 'arraybuffer';
-    this._ws = ws;
-
-    const sendPing = () => {
-      if (this._disposed || this._ws !== ws || ws.readyState !== 1) return;
-      try {
-        ws.send(JSON.stringify({ type: 'ping', t: this.epoch() }));
-      } catch {}
-    };
-
-    const onOpen = () => {
-      if (this._disposed || this._ws !== ws) return;
-      this.wsState = 'open';
-      this._openedAtLeastOnce = true;
-      this._reconnectAttempt = 0;
-      this._consecutiveFailures = 0;
-      sendPing();
-      this._pingTimer = this.setIntervalFn(sendPing, PING_INTERVAL_MS);
-      this.callbacks.onConnectionChange?.(this.wsState);
-    };
-
-    const onMessage = (ev) => {
-      if (this._disposed || this._ws !== ws) return;
-      const payload = ev.data;
-      if (payload instanceof ArrayBuffer || ArrayBuffer.isView(payload)) {
-        this.handleBinaryPoseBatch(payload);
-        return;
-      }
-      if (typeof Blob !== 'undefined' && payload instanceof Blob) {
-        void payload.arrayBuffer().then((buf) => {
-          if (!this._disposed && this._ws === ws) this.handleBinaryPoseBatch(buf);
-        });
-        return;
-      }
-      if (typeof payload === 'string') {
-        this.handleJsonMessage(payload);
-      }
-    };
-
-    const onClose = () => {
-      if (this._disposed || this._ws !== ws) return;
-      if (this._detachWs) {
-        this._detachWs();
-        this._detachWs = null;
-      }
-      this._ws = null;
-      this._clearTimers();
-      this.wsState = 'reconnecting';
-      this._consecutiveFailures++;
-      if (this._consecutiveFailures === ERROR_NOTIFY_AFTER_FAILURES) {
-        this.callbacks.onError?.('Unable to connect to the live stream. Retrying...');
-      }
-      this.callbacks.onConnectionChange?.(this.wsState);
-      const delayMs = Math.min(MAX_BACKOFF_MS, BASE_BACKOFF_MS * Math.pow(1.6, this._reconnectAttempt++));
-      this._reconnectTimer = this.setTimeoutFn(() => {
-        this._reconnectTimer = null;
-        this._openSocket();
-      }, delayMs);
-    };
-
-    ws.addEventListener('open', onOpen);
-    ws.addEventListener('message', onMessage);
-    ws.addEventListener('close', onClose);
-    this._detachWs = () => {
-      ws.removeEventListener('open', onOpen);
-      ws.removeEventListener('message', onMessage);
-      ws.removeEventListener('close', onClose);
-    };
+    return this._transport.connect(socketUrl);
   }
 
   resetSession(session, scoreBefore) {
@@ -650,9 +518,7 @@ export class LiveStreamState {
   }
 
   dispose() {
-    this._disposed = true;
-    this._clearTimers();
-    this._closeCurrentSocket();
+    this._transport.dispose();
     this.wsState = 'closed';
   }
 }

@@ -1,6 +1,3 @@
-// Player avatar: Quest headset shell, plasma Fresnel sabers, 4x Catmull-Rom
-// cubic spline ribbon trails, Unity-to-Three pose transform, and tip speed calculation.
-
 import * as THREE from 'three';
 import { FRAME_STRIDE } from './protocol.js';
 import { createSaberBladeMaterial, createSaberTrailMaterial } from './shaders.js';

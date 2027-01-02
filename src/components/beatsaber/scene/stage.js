@@ -1,7 +1,3 @@
-// Beat Saber stage controller and lighting event engine.
-// Evaluates basicBeatmapEvents (channels 0..4, boost 5, ring spin/zoom 8/9,
-// laser speeds 12/13) and drives fixtures, volumetric lasers, skybox, and line lights.
-
 import * as THREE from 'three';
 import { normalizeLightEvents } from './protocol.js';
 import { MAX_LINE_LIGHTS, createFixtureMaterial, createPlatformMaterial } from './shaders.js';

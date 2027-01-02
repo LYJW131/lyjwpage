@@ -1,6 +1,3 @@
-// Geometry builders for Beat Saber native arenas, Billie cloud gallery,
-// planar reflective runway deck, and custom Chroma stages.
-
 import * as THREE from 'three';
 import { Reflector } from 'three/addons/objects/Reflector.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
