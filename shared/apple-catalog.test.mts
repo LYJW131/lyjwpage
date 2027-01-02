@@ -8,14 +8,32 @@ import {
   resolveCatalogSongAlbum,
   resolveCatalogSongs,
 } from "@shared/apple-catalog";
-import { installAppleMusicAuth } from "@shared/apple-music-auth";
+import { invalidateWebToken } from "@shared/apple-web-token";
 
 const originalFetch = globalThis.fetch;
 
-afterEach(() => {
+function installWebTokenCache(token = "web-jwt") {
+  const values = new Map<string, string>([
+    ["lyjwpage:apple-web-token", JSON.stringify({ token, expiresAt: Date.now() + 3_600_000 })],
+  ]);
+  const kv = {
+    async get(key: string) {
+      return values.get(key) ?? null;
+    },
+    async put(key: string, value: string) {
+      values.set(key, value);
+    },
+    async delete(key: string) {
+      values.delete(key);
+    },
+  };
+  installAppleCache(() => kv);
+}
+
+afterEach(async () => {
   globalThis.fetch = originalFetch;
+  await invalidateWebToken("web-jwt");
   installAppleCache(null);
-  installAppleMusicAuth(null);
 });
 
 test("normalizeStorefront 规范合法店面并回退默认值", () => {
@@ -27,14 +45,13 @@ test("normalizeStorefront 规范合法店面并回退默认值", () => {
 
 test("resolveCatalogAlbumTracks 跨店面回退并解析曲目字段", async () => {
   const seenUrls: string[] = [];
-  installAppleMusicAuth({
-    developerToken: async () => "dev-jwt",
-    credentials: async () => ({ ok: false, reason: "never-pushed" }),
-  });
+  const seenHeaders: Headers[] = [];
+  installWebTokenCache();
 
-  globalThis.fetch = (async (input: string | URL | Request) => {
+  globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) => {
     const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
     seenUrls.push(url);
+    seenHeaders.push(new Headers(init?.headers));
     if (url.includes("/catalog/cn/albums/1001/tracks")) {
       return new Response("not found", { status: 404 });
     }
@@ -72,15 +89,15 @@ test("resolveCatalogAlbumTracks 跨店面回退并解析曲目字段", async () 
     hasLyrics: true,
     storefront: "jp",
   });
-  assert.ok(seenUrls[0]?.includes("/catalog/cn/albums/1001/tracks"));
-  assert.ok(seenUrls[1]?.includes("/catalog/jp/albums/1001/tracks"));
+  assert.equal(seenUrls[0], "https://amp-api.music.apple.com/v1/catalog/cn/albums/1001/tracks");
+  assert.equal(seenUrls[1], "https://amp-api.music.apple.com/v1/catalog/jp/albums/1001/tracks");
+  assert.equal(seenHeaders[0]?.get("authorization"), "Bearer web-jwt");
+  assert.equal(seenHeaders[0]?.get("origin"), "https://music.apple.com");
+  assert.equal(seenHeaders[0]?.get("media-user-token"), null);
 });
 
 test("resolveCatalogSongs 保留输入顺序与重复并补齐跨区曲目", async () => {
-  installAppleMusicAuth({
-    developerToken: async () => "dev-jwt",
-    credentials: async () => ({ ok: false, reason: "never-pushed" }),
-  });
+  installWebTokenCache();
 
   globalThis.fetch = (async (input: string | URL | Request) => {
     const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
@@ -110,10 +127,7 @@ test("resolveCatalogSongs 保留输入顺序与重复并补齐跨区曲目", asy
 });
 
 test("resolveCatalogSongAlbum 解析单曲所属专辑", async () => {
-  installAppleMusicAuth({
-    developerToken: async () => "dev-jwt",
-    credentials: async () => ({ ok: false, reason: "never-pushed" }),
-  });
+  installWebTokenCache();
 
   globalThis.fetch = (async () =>
     Response.json({

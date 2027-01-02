@@ -28,7 +28,7 @@ cron 每分钟响一次，按登记表（`src/registry.ts`）挑出该跑的任�
 
 | 任务 | 去向 | 需要 |
 | --- | --- | --- |
-| `apple-recent` | `CORE.commitRecentlyPlayed(items, container)`；`CORE.commitRecentTracks(tracks)` | 凭据 KV 里的 user token；`APPLE_MUSIC_PRIVATE_KEY` 与 `APPLE_MUSIC_TEAM_ID`、`APPLE_MUSIC_KEY_ID`（自签 developer token）；`APPLE_MUSIC_OWNER_NAME`（真名打码） |
+| `apple-recent` | `CORE.commitRecentlyPlayed(items, container)`；`CORE.commitRecentTracks(tracks)` | 凭据 KV 里的 user token（搭配 `shared/apple-web-token.ts#getWebToken` 公开 Web JWT）；`APPLE_MUSIC_OWNER_NAME`（真名打码） |
 | `provider-status` | `LAG agent-status:v1`；灯色变了才 `CORE.revalidate(["agent-status"])` | 无 |
 | `pagespeed` | `LAG pagespeed:v1`（滚动中位数） | `PAGESPEED_API_KEY` |
 | `github-chart` | `LAG github-chart:v1` | `GITHUB_TOKEN` |
@@ -71,8 +71,8 @@ cron 每分钟响一次，按登记表（`src/registry.ts`）挑出该跑的任�
   另记一条 `status: "partial"` 的 warn；两端都失败才算任务失败、不写。窗口里某端一条样本都没有时也算任务失败：样本照存、可滞后层不写。
   轮次上限截不掉某端在窗口里仅剩的那条。结果的 `fetchedAt` 与可滞后层的写入时刻都取两端最近一次实测里较旧的那个，
   一端一直测不出时卡片和 freshness-watch 照样按它判过期。
-- **最近在听**：user token 只能来自 Mac 上报器，凭据 KV 里还没有就跳过；developer token 由本 Worker 自签
-  （`shared/musickit-token.ts#issueApiDeveloperToken`，同一 isolate 里过了签发到期的中点才重签），签名配置缺了也跳过。
+- **最近在听**：user token 只能来自 Mac 上报器，凭据 KV 里还没有就跳过；鉴权令牌统一使用公开 Web JWT
+  （`shared/apple-web-token.ts#getWebToken`，缓存在 `APPLE_CACHE` 与 isolate 内存里，遇 401 自动作废重抓）。
   列表首项的动态封面在这里查好再交给状态核心（`shared/track-enrichment.ts#enrichRecentlyPlayed`），查不出结果时
   `motion` 留 `undefined`，状态核心沿用同一项已存的那份。封面、时长的缓存经 `shared/cache`
   存在 `COLLECTOR_KV`（期限见 `apple-recent.ts` 的 `LIBRARY_ARTWORK_TTL_MS`、`LIBRARY_ARTWORK_MISS_TTL_MS`、`CONTAINER_TTL_MS`），稳定状态下一轮只有拉两份列表出网。
@@ -137,13 +137,12 @@ cron 每分钟响一次，按登记表（`src/registry.ts`）挑出该跑的任�
 | `GITHUB_DISPATCH_TOKEN` | fine-grained PAT，只授权 `LYJW131/lyjwpage`：Actions 读写（触发 `avatar-sync.yml`）、Contents 只读（读标记文件） |
 | `CLOUDFLARE_METRICS_TOKEN` | 账号分析、Workers 脚本与构建读取；健康汇总另要 Workers Observability 写（遥测查询接口只认写权限） |
 | `PAGESPEED_API_KEY` | Google PageSpeed Insights |
-| `APPLE_MUSIC_PRIVATE_KEY` | Apple Music 开发者私钥（`.p8`）：签服务端调 Apple 用的 developer token（`apple-recent` 与 `/api/catalog`）；缺了 `apple-recent` 跳过，`/api/catalog` 退回 web token |
 | `APPLE_MUSIC_OWNER_NAME` | Apple ID 上的真名：`apple-recent` 出站前把它（含 URL 编码形式）换成 `src/jobs/apple-recent.ts#OWNER_ALIAS`，自己的歌单、音乐回忆署名与个人电台标题不露真名；缺了 `apple-recent` 跳过，宁可不更新也不漏 |
 | `HIRO_MANAGER_TOKEN` | `hiro-manager` 的 Bearer 令牌，供 `/api/player/*` 只读代理与歌词兜底使用；远端 `HIRO_MANAGER_URL` 缺少时 `/api/player/*` 回 503 |
 
 `SITE_WORKER_TAG`（site Worker 的 Builds tag）与 `SITE_ANALYTICS_SITES`（JSON：`{"lyjw.me":"<site_tag>","lyjw131.com":"<site_tag>"}`，两站缺一不可）是 `[vars]` 配置；缺哪个跳过哪个任务，不算故障。
 
-Apple Music 的 user token 读共享凭据 KV（`CREDENTIALS`，Mac 上报器推来的）；`APPLE_MUSIC_TEAM_ID`、`APPLE_MUSIC_KEY_ID`、`HIRO_MANAGER_URL`、
+Apple Music 的 user token 读共享凭据 KV（`CREDENTIALS`，Mac 上报器推来的）；`HIRO_MANAGER_URL`、
 `ALLOWED_ORIGINS`（Apple Music HTTP 路径的 CORS 与 `/api/player/*` 来源校验名单）在 `[vars]`。
 
 绑定：`COLLECTOR_KV`、`LAG`、`CREDENTIALS`、`APPLE_CACHE` 四个 KV，`CORE`（`core` 的 `StateCore`），

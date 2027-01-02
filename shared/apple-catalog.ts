@@ -1,6 +1,5 @@
 import { cached } from "@shared/apple-cache";
-import { appleDeveloperToken } from "@shared/apple-music-auth";
-import { ampFetch, AppleUpstreamError, getWebToken } from "@shared/apple-web-token";
+import { AMP_API_ORIGIN, ampFetch, AppleUpstreamError, getWebToken } from "@shared/apple-web-token";
 import { object } from "@shared/json";
 import type { ListeningItem } from "@shared/types";
 
@@ -22,7 +21,6 @@ const PLAYLIST_ID_RE = /^pl\.[A-Za-z0-9._-]{1,80}$/;
 
 const CATALOG_HIT_TTL_MS = 24 * 60 * 60 * 1000;
 const CATALOG_MISS_TTL_MS = 10 * 60 * 1000;
-const UPSTREAM_TIMEOUT_MS = 10_000;
 const MAX_COLLECTION_PAGES = 3;
 export const MAX_BATCH_SONGS = 50;
 
@@ -86,34 +84,11 @@ function parseRawTrack(raw: unknown, storefront: string): CatalogTrack | null {
   };
 }
 
-// 优先用服务端自签 developer token（不带 Music-User-Token 以支持跨区目录），本地未配私钥时退回公开 Web JWT。
+// 统一用公开 Web JWT 查 amp-api 目录，不带 Media-User-Token 以支持跨区店面。
 async function fetchCatalogJson<T>(path: string): Promise<T | null> {
-  let devToken: string | null = null;
-  try {
-    devToken = await appleDeveloperToken();
-  } catch {
-  }
-
-  if (devToken) {
-    const response = await fetch(`https://api.music.apple.com${path}`, {
-      headers: {
-        Authorization: `Bearer ${devToken}`,
-        Accept: "application/json",
-      },
-      cache: "no-store",
-      signal: AbortSignal.timeout(UPSTREAM_TIMEOUT_MS),
-    });
-    if (response.status === 404) return null;
-    if (response.ok) return (await response.json()) as T;
-    if (response.status !== 401 && response.status !== 403) {
-      const body = (await response.text()).slice(0, 200);
-      throw new AppleUpstreamError(`Apple Music API ${response.status}: ${body}`, response.status);
-    }
-  }
-
   const webToken = await getWebToken();
   try {
-    return await ampFetch<T>(`https://amp-api.music.apple.com${path}`, webToken);
+    return await ampFetch<T>(`${AMP_API_ORIGIN}${path}`, webToken);
   } catch (error) {
     if (error instanceof AppleUpstreamError && error.status === 404) return null;
     throw error;

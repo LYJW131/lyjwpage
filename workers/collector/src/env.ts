@@ -1,11 +1,10 @@
 import type { DigestRpc } from "@shared/digest";
 import type { OriginEnv } from "@shared/http-origins";
-import type { MusicKitTokenEnv } from "@shared/musickit-token";
 import type { StateCoreRpc } from "@shared/state-core";
 
 import type { CronSlots } from "./cron-slots";
 
-export interface Env extends MusicKitTokenEnv, OriginEnv {
+export interface Env extends OriginEnv {
   COLLECTOR_KV: KVNamespace;
   LAG: KVNamespace;
   CREDENTIALS: KVNamespace;

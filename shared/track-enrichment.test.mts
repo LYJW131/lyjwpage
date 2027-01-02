@@ -3,6 +3,7 @@ import test from "node:test";
 
 import { lookupTrack, trackIdLookupCacheKey, trackLookupCacheKey } from "@shared/apple-music";
 import { installAppleMusicAuth } from "@shared/apple-music-auth";
+import { invalidateWebToken } from "@shared/apple-web-token";
 import { installAppleCache } from "@shared/apple-cache";
 import { lyricsCacheKey } from "@shared/lyrics";
 import { motionArtworkCacheKey } from "@shared/motion-artwork";
@@ -213,23 +214,26 @@ test("超长歌名的目录缓存键不超过 KV 键长", () => {
   assert.notEqual(long, trackLookupCacheKey(music("长".repeat(401))));
 });
 
-function installTestAuth(t: { after: (fn: () => void) => void }) {
+function installTestAuth(kv: TtlKv, t: { after: (fn: () => void | Promise<void>) => void }) {
+  kv.values.set("lyjwpage:apple-web-token", JSON.stringify({ token: "web-token", expiresAt: Date.now() + 3_600_000 }));
   installAppleMusicAuth({
-    developerToken: async () => "dev-token",
     credentials: async () => ({ ok: true, credentials: { musicUserToken: "user-token", receivedAt: 0 } }),
   });
-  t.after(() => installAppleMusicAuth(null));
+  t.after(async () => {
+    await invalidateWebToken("web-token");
+    installAppleMusicAuth(null);
+  });
 }
 
 function jsonReply(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
 }
 
-test("Ringo 上报优先按 trackId + storefront 直查目录，不走搜索且不带 Music-User-Token", async (t) => {
+test("Ringo 上报优先按 trackId + storefront 直查目录，不走搜索且不带 Media-User-Token", async (t) => {
   const kv = new TtlKv();
   installAppleCache(() => kv);
   t.after(() => installAppleCache(null));
-  installTestAuth(t);
+  installTestAuth(kv, t);
   const requests: Array<{ url: string; headers: Headers }> = [];
   const original = globalThis.fetch;
   globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -263,8 +267,9 @@ test("Ringo 上报优先按 trackId + storefront 直查目录，不走搜索且�
     hasLyrics: true,
   });
   assert.equal(requests.length, 1);
-  assert.equal(requests[0]!.url, "https://api.music.apple.com/v1/catalog/us/songs?ids=1440818839&relate=albums");
-  assert.equal(requests[0]!.headers.get("authorization"), "Bearer dev-token");
+  assert.equal(requests[0]!.url, "https://amp-api.music.apple.com/v1/catalog/us/songs?ids=1440818839&relate=albums");
+  assert.equal(requests[0]!.headers.get("authorization"), "Bearer web-token");
+  assert.equal(requests[0]!.headers.get("media-user-token"), null);
   assert.equal(requests[0]!.headers.get("music-user-token"), null);
   assert.equal(kv.values.has(`lyjwpage:${trackIdLookupCacheKey("1440818839", "us")}`), true);
 
@@ -277,7 +282,7 @@ test("Ringo 无 storefront 且跨区 ID 查不到时，缓存未命中并退回�
   const kv = new TtlKv();
   installAppleCache(() => kv);
   t.after(() => installAppleCache(null));
-  installTestAuth(t);
+  installTestAuth(kv, t);
   const urls: string[] = [];
   const original = globalThis.fetch;
   globalThis.fetch = (async (input: RequestInfo | URL) => {
@@ -309,7 +314,7 @@ test("Ringo 无 storefront 且跨区 ID 查不到时，缓存未命中并退回�
   assert.equal(result.songId, "2001");
   assert.equal(result.id, "2000");
   assert.equal(result.link, "https://music.apple.com/cn/album/song/2000?i=2001");
-  assert.equal(urls[0], "https://api.music.apple.com/v1/catalog/cn/songs?ids=9999999999&relate=albums");
+  assert.equal(urls[0], "https://amp-api.music.apple.com/v1/catalog/cn/songs?ids=9999999999&relate=albums");
   assert.match(urls[1] ?? "", /\/v1\/catalog\/cn\/search\?/);
   assert.equal(kv.values.has(`lyjwpage:${trackIdLookupCacheKey("9999999999", "cn")}`), true);
 });
@@ -318,7 +323,7 @@ test("Ringo 指定店面 404 时继续试默认店面 ID，仍无则退回搜索
   const kv = new TtlKv();
   installAppleCache(() => kv);
   t.after(() => installAppleCache(null));
-  installTestAuth(t);
+  installTestAuth(kv, t);
   const urls: string[] = [];
   const original = globalThis.fetch;
   globalThis.fetch = (async (input: RequestInfo | URL) => {
@@ -343,8 +348,8 @@ test("Ringo 指定店面 404 时继续试默认店面 ID，仍无则退回搜索
 
   const result = await withRequestState(() => lookupTrack(music("Song", { source: "mac", trackId: "1440818839", storefront: "jp" })));
   assert.deepEqual(urls, [
-    "https://api.music.apple.com/v1/catalog/jp/songs?ids=1440818839&relate=albums",
-    "https://api.music.apple.com/v1/catalog/cn/songs?ids=1440818839&relate=albums",
+    "https://amp-api.music.apple.com/v1/catalog/jp/songs?ids=1440818839&relate=albums",
+    "https://amp-api.music.apple.com/v1/catalog/cn/songs?ids=1440818839&relate=albums",
   ]);
   assert.equal(result.songId, "1440818839");
   assert.equal(result.id, "1440818584", "关系缺失时从链接兜底解出专辑 ID");
@@ -354,7 +359,7 @@ test("Ringo 资料库私有 ID（i.xxx）与 Mac Hub / HomePod 上报均不走�
   const kv = new TtlKv();
   installAppleCache(() => kv);
   t.after(() => installAppleCache(null));
-  installTestAuth(t);
+  installTestAuth(kv, t);
   const urls: string[] = [];
   const original = globalThis.fetch;
   globalThis.fetch = (async (input: RequestInfo | URL) => {
@@ -374,7 +379,7 @@ test("ID 直查遇上游 500 时抛错不缓存也不静默退回搜索，交给
   const kv = new TtlKv();
   installAppleCache(() => kv);
   t.after(() => installAppleCache(null));
-  installTestAuth(t);
+  installTestAuth(kv, t);
   const urls: string[] = [];
   const original = globalThis.fetch;
   globalThis.fetch = (async (input: RequestInfo | URL) => {
@@ -388,6 +393,6 @@ test("ID 直查遇上游 500 时抛错不缓存也不静默退回搜索，交给
   const outcome = await withRequestState(() => enrichTrackOutcome(music("Song", { source: "mac", trackId: "1440818839", storefront: "us" })));
   assert.equal(outcome?.catalogKnown, false);
   assert.equal(outcome?.enrichment.songId, null);
-  assert.deepEqual(urls, ["https://api.music.apple.com/v1/catalog/us/songs?ids=1440818839&relate=albums"]);
+  assert.deepEqual(urls, ["https://amp-api.music.apple.com/v1/catalog/us/songs?ids=1440818839&relate=albums"]);
   assert.equal(kv.writes, 0);
 });

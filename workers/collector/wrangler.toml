@@ -12,8 +12,6 @@ crons = ["* * * * *"]
 [vars]
 STORAGE_PREFIX = "lyjwpage"
 APPLE_MUSIC_STOREFRONT = "cn"
-APPLE_MUSIC_TEAM_ID = "2VTXNMR2GL"
-APPLE_MUSIC_KEY_ID = "88KBJL3CKU"
 ALLOWED_ORIGINS = "https://lyjw131.com,https://lyjw.me,https://dev.lyjw.me"
 CLOUDFLARE_ACCOUNT_ID = "209f2c881b1c494fec50851c067b3266"
 SITE_WORKER_TAG = "f5d09e0840d64b7eb77e4a090db0a82a"
