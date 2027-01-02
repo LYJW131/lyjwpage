@@ -101,7 +101,7 @@ PlayStation 的 presence、游玩列表和奖杯由 `reporters/playstation-repor
 
 ### 鉴权
 
-- 走 Cloudflare Access service token，**每个上报方一把钥匙，只开权限表上写着的门**（`workers/ingress/wrangler.toml#ACCESS_CLIENTS`）。钥匙按上报方发：Home Assistant 那一把只开 homepod；`/playstation` 只有 n100 上 playstation-reporter 容器自己的一把，报 presence、游玩列表和奖杯，带 `power` 字段的信封拒收（`shared/ingest/playstation.ts#preparePlaystationReport`）；`/quest` 只认 misaka-jp 上 discord-reporter 的 `lyjwpage-quest`，权限只有 `ingest:quest`。第 02 章的门墙按 `shared/ingest/prepare.ts#INGEST_SOURCES` 一个来源一扇门，外加 `/agents/otlp`；权限表按 `ACCESS_CLIENTS` 一把钥匙一行，只写上报方名，不写 client id，名字照 `docs/ops-facts.md`「Cloudflare Access（Zero Trust）」。`/agents/otlp` 这扇门认两种权限：Claude Code 云端那把的 `ingest:agents-otlp`，和 mac 那把另带的 `ingest:mac-otlp`（同一台 Mac 上的 Devin CLI 推用量；`workers/ingress/src/worker.ts#OTLP_SOURCES`）。iPhone 有两把（App 一把、专注模式快捷指令一把，都只开 `/iphone`）；github-actions 那把不开上报的门，只有 `internal:site-deployed`、`internal:collector-refresh` 两条内部路径（`workers/ingress/src/worker.ts#SITE_DEPLOYED_PATH`、`#COLLECTOR_REFRESH_PATH`）。验钥匙分三步：
+- 走 Cloudflare Access service token，**每个上报方一把钥匙，只开权限表上写着的门**（`workers/ingress/wrangler.toml#ACCESS_CLIENTS`）。钥匙按上报方发：Home Assistant 那一把只开 homepod；`/playstation` 只有 n100 上 playstation-reporter 容器自己的一把，报 presence、游玩列表和奖杯，带 `power` 字段的信封拒收（`shared/ingest/playstation.ts#preparePlaystationReport`）；`/quest` 只认 misaka-jp 上 discord-reporter 的 `lyjwpage-quest`，权限只有 `ingest:quest`。第 02 章的门墙按 `shared/ingest/prepare.ts#INGEST_SOURCES` 一个来源一扇门，外加 `/agents/otlp`；权限表按 `ACCESS_CLIENTS` 一把钥匙一行，只写上报方名，不写 client id，名字照 `docs/ops-facts.md`「Cloudflare Access（Zero Trust）」。`/agents/otlp` 这扇门认三种权限：Claude Code 云端那把的 `ingest:agents-otlp`、mac 那把另带的 `ingest:mac-otlp`（同一台 Mac 上的 Devin CLI 推用量），和 omarchy 那把另带的 `ingest:omarchy-otlp`（同一台 Omarchy 上的 Claude Code 推用量；`workers/ingress/src/worker.ts#OTLP_SOURCES`）。iPhone 有两把（App 一把、专注模式快捷指令一把，都只开 `/iphone`）；github-actions 那把不开上报的门，只有 `internal:site-deployed`、`internal:collector-refresh` 两条内部路径（`workers/ingress/src/worker.ts#SITE_DEPLOYED_PATH`、`#COLLECTOR_REFRESH_PATH`）。验钥匙分三步：
   1. Access 在边缘先挡一道。
   2. Worker 再验 `Cf-Access-Jwt-Assertion`（RS256，校验 aud / iss / exp；`shared/access-jwt.ts#verifyAccessJwt`）。
   3. 用 `common_name` 查 `ACCESS_CLIENTS` 权限表。
@@ -232,8 +232,8 @@ PlayStation 的 presence、游玩列表和奖杯由 `reporters/playstation-repor
 ### Pulse 事实时间线
 
 - 时间线只存原始值，档位、颜色、摘要都在展示时现算（`shared/pulse-timeline.ts`）：三条状态道（听、看、玩）是状态区间，听那条另有从 Apple 最近播放推出的别处播放（§1「没人上报的播放」）；充电是实测瓦数样本；活动是 HealthKit 的五分钟步数桶加训练区间。
-- Coding 不进这条时间线：它的三色带（前台是 coding 应用 / 有 agent 在跑 / 两者同时）读的时候从 Mac 的观测、Cursor 账号的观测和 Claude Code 云端线程的用量桶现算（`shared/pulse-coding-features.ts#codingBand`、同文件 `cloudAgentActivity`）。卡片右边的汇总是 driver（lyjw 在 Mac 前台开着编码应用的时长，`shared/pulse-types.ts#codingDriverSeconds`）和 agent 两个时长（`src/components/live/pulse/state-lanes.tsx`）；第 06 章标的两个时长是示意值。
-- Tokens 道：各来源（Mac 本机扫描、Cursor 账号、云端 OTLP、Mac 上的 OTLP）的 5 分钟 token 桶读的时候相加，画每个桶的 token 处理量（输入 + 输出 + 缓存读 + 缓存写入）的 5 分钟平均，折成每分钟；不是生成速度，「此刻」那个数的口径见 §1「编码用量」（`workers/core/src/pulse.ts#tokensLaneView`）。
+- Coding 不进这条时间线：它的三色带（前台是 coding 应用 / 有 agent 在跑 / 两者同时）读的时候从 Mac 的观测、Cursor 账号的观测、云端 OTLP（`agents-otlp`）和 Omarchy 两路（`omarchy-otlp` 与本机 `omarchy`）的用量桶现算（`shared/pulse-coding-features.ts#codingBand`、同文件 `cloudAgentActivity`）。卡片右边的汇总是 driver（lyjw 在 Mac 前台开着编码应用的时长，`shared/pulse-types.ts#codingDriverSeconds`）和 agent 两个时长（`src/components/live/pulse/state-lanes.tsx`）；第 06 章标的两个时长是示意值。
+- Tokens 道：各来源（Mac 本机扫描、Omarchy 本机扫描、Cursor 账号、云端 OTLP、Mac 上的 OTLP、Omarchy 上的 OTLP）的 5 分钟 token 桶读的时候相加，画每个桶的 token 处理量（输入 + 输出 + 缓存读 + 缓存写入）的 5 分钟平均，折成每分钟；不是生成速度，「此刻」那个数的口径见 §1「编码用量」（`workers/core/src/pulse.ts#tokensLaneView`）。
 - Pulse 卡的道按 `src/components/live/pulse-card.tsx#LANES`，写章时从上到下是 Coding、Tokens、Listening、Watching、Gaming、Charging、Activity（第 06 章的地层照这个顺序一层一层画，旁白不说几条）；卡上画最近 24 小时（`shared/limits.ts#PULSE_WINDOW_MS`），屋里留 7 天（`PULSE_TTL_MS`），D1 长期保存。
 
 ## 4 首屏（site Worker 上的 React Router）

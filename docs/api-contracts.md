@@ -14,7 +14,7 @@
 | 订阅 Feed | `/feed`（默认 RSS 2.0，支持 `?format=rss\|atom`）、`/rss.xml`（RSS 2.0）、`/atom.xml`（Atom 1.0）；由 `site` 资源路由聚合公开状态视图，不读私有历史 | 支持 `?type=`（默认 `digest,gaming,trophies,workouts,watching,listening`，另可选 `commits,deployments,incidents` 或 `all`）、`?tag=`（逗号分隔分类匹配）、`?limit=`（默认 20，夹到 `1..50`，非法值回默认）；多类型混排时各维度最新一条按时间序置前且收听条目限前 3 条；未知 `type` / `format` 回 `400`；见 `src/lib/feed/` |
 | 推送事件 | 跟随状态 URL，`/` 替换为 `-` | 列表为 `X`，此刻为 `X-now`；事件和端点含义一致 |
 | 大小写 | URL 段全小写，JSON 字段 camelCase | `/api/status/powerbank` 与视图键 `powerBank` 各守其约定 |
-| 跨来源字段 | 同一概念同名、同单位，单位写进字段名 | Mac / HomePod 的 `LocalNowPlaying` 共用 `positionMs`、`durationMs`、`repeatOne`、`observedAt`；`observedAt` 为 epoch 毫秒，秒转毫秒在上报侧完成；PlayStation、Quest、服务器上报的 `observedAt` 超前接收时刻超过 `shared/freshness.ts#INGEST_FUTURE_SKEW_MS` 即拒收 |
+| 跨来源字段 | 同一概念同名、同单位，单位写进字段名 | Mac / HomePod 的 `LocalNowPlaying` 共用 `positionMs`、`durationMs`、`repeatOne`、`observedAt`；`observedAt` 为 epoch 毫秒，秒转毫秒在上报侧完成；PlayStation、Quest、服务器、Omarchy 上报的 `observedAt` 超前接收时刻超过 `shared/freshness.ts#INGEST_FUTURE_SKEW_MS` 即拒收 |
 | 图片键 | R2 内容地址使用 `objectKey`，来源侧键用明确名称 | `posterKey`、`backdropKey`、`iconHash`，避免含义不明的 `key` |
 
 设计契约：同一类数据可以有多个来源。来源只上报自己观测到的原始事实；合并、去重、排名等派生量在站点侧一处计算。消费者不关心数据来自哪个上报器，新增来源只加生产者和入口校验，不改消费者。例：coding agent 的 token 用量来自 Mac、Omarchy（T3 Code 与独立 Antigravity）、Claude Code / Devin 云端和容器里的 Cursor；gaming 泳道同时有 PlayStation 与 Quest。

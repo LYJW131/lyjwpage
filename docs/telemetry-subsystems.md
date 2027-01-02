@@ -324,8 +324,8 @@ payload: >-
   （`pulse:v2:listening-traces`）；出口按时长把连续播放的一串对齐，推出每首的起止，用斜线画出来，
   算法见 [core Worker](../workers/core/README.md#存储事实时间线)。
 - Coding 的三色带（前台 coding 应用 / agent / 两者同时）读时从原始观测
-  （`pulse:coding-observations`、Cursor 账号观测与云端 Claude Code / Devin CLI 的 token 桶）现算，各道都没有模型分。
-- Tokens 道画三个来源的 5 分钟 token 桶相加后的速率（含 cache read，口径见 `shared/coding-usage.ts#codingRowTokens`），不带模型名和来源；
+  （`pulse:coding-observations`、Cursor 账号观测、云端 Claude Code / Devin CLI 与 Omarchy 两路（`omarchy-otlp` 与本机 `omarchy`）的 token 桶）现算，各道都没有模型分。
+- Tokens 道画各来源的 5 分钟 token 桶相加后的速率（含 cache read，口径见 `shared/coding-usage.ts#codingRowTokens`），不带模型名和来源；
   取桶规则见 `workers/core/src/pulse.ts#tokensLaneView`。
 - 充电存实测瓦数，身体活动存 HealthKit 五分钟桶的原始计数与已完成训练的区间。
 - 这些事实由 API 定时任务按归档水位写入 D1 的事实表（迁移 `0007_history_pulse.sql`；周期见 `workers/core/src/cron-heartbeat.ts#CRON_SCHEDULE`）。
