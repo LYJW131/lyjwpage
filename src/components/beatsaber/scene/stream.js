@@ -9,7 +9,8 @@ import {
 import { advanceStreamPlayhead, audioResumeMarginSec } from './stream-clock.js';
 import { LiveSocketTransport, OFFLINE_AFTER_FAILURES } from './stream-socket.js';
 
-export const DEFAULT_TARGET_LAG_SEC = 0.6;
+export const DEFAULT_TARGET_LAG_SEC = 0.35;
+export const MAX_ADAPTIVE_TARGET_LAG_SEC = 0.6;
 
 export function computeTargetLag(session) {
   const batchSec = (session?.chunkDurationMs || 50) / 1000;
@@ -74,7 +75,10 @@ export class LiveStreamState {
     this.lastWallMs = this.now();
     this.liveEdgeSongTime = 0;
     this.liveEdgeWallMs = this.now();
+    this.baseTargetLagSec = DEFAULT_TARGET_LAG_SEC;
+    this.maxTargetLagSec = MAX_ADAPTIVE_TARGET_LAG_SEC;
     this.targetLagSec = DEFAULT_TARGET_LAG_SEC;
+    this.lastUnderrunWallMs = 0;
     this.rttMs = 0;
 
     this._transport = new LiveSocketTransport({
@@ -151,7 +155,10 @@ export class LiveStreamState {
     this.lastWallMs = this.now();
     this.liveEdgeSongTime = 0;
     this.liveEdgeWallMs = this.now();
-    this.targetLagSec = computeTargetLag(session);
+    this.baseTargetLagSec = computeTargetLag(session);
+    this.maxTargetLagSec = Math.max(this.baseTargetLagSec, MAX_ADAPTIVE_TARGET_LAG_SEC);
+    this.targetLagSec = this.baseTargetLagSec;
+    this.lastUnderrunWallMs = 0;
 
     this.callbacks.onSessionReset?.(session, this.chartData, scoreBefore ?? session?.scoreBefore);
   }
@@ -179,6 +186,10 @@ export class LiveStreamState {
     this.songTimeOffset = 0;
     this.audioReady = false;
     this.audioWaitingForBuffer = false;
+    this.baseTargetLagSec = DEFAULT_TARGET_LAG_SEC;
+    this.maxTargetLagSec = MAX_ADAPTIVE_TARGET_LAG_SEC;
+    this.targetLagSec = DEFAULT_TARGET_LAG_SEC;
+    this.lastUnderrunWallMs = 0;
     this.callbacks.onIdle?.();
   }
 
@@ -197,6 +208,13 @@ export class LiveStreamState {
     }
     this.layout = null;
     return this.chartData;
+  }
+
+  recordBufferUnderrun(nowMs = this.now()) {
+    this.lastUnderrunWallMs = nowMs;
+    if (this.targetLagSec < this.maxTargetLagSec) {
+      this.targetLagSec = this.maxTargetLagSec;
+    }
   }
 
   _maybeClearAudioBufferWait() {
