@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useId, useRef, useState } from "react";
-import { ExternalLink, Pause, Play, SkipBack, SkipForward, X } from "lucide-react";
+import { ExternalLink, Loader2, Pause, Play, SkipBack, SkipForward, X } from "lucide-react";
 
 import { MODAL_ACTION_CLASS, Modal } from "@/components/ui/modal";
 import { PlayerCover } from "@/components/web-player/player-cover";
@@ -113,6 +113,12 @@ export function WebPlayerDialog({ player }: { player: WebPlayer }) {
   const isStarting = player.status === "starting";
   const hasQueue = player.queue.length > 0;
   const isPlaying = isItemActive && player.playbackState === PLAYBACK_STATE.playing;
+  const isBuffering =
+    isStarting ||
+    (isItemActive &&
+      (player.playbackState === PLAYBACK_STATE.loading ||
+        player.playbackState === PLAYBACK_STATE.waiting ||
+        player.playbackState === PLAYBACK_STATE.seeking));
   const playable = isPlayableItem(item);
 
   const positionMs = isItemActive ? activePositionMs : 0;
@@ -326,12 +332,14 @@ export function WebPlayerDialog({ player }: { player: WebPlayer }) {
               </button>
               <button
                 type="button"
-                aria-label={isPlaying ? "Pause" : "Play"}
+                aria-label={isBuffering ? "Loading" : isPlaying ? "Pause" : "Play"}
                 disabled={isStarting}
                 onClick={isItemActive ? player.toggle : player.play}
                 className="p-1 text-muted-foreground transition-colors hover:text-foreground disabled:opacity-50"
               >
-                {isPlaying ? (
+                {isBuffering ? (
+                  <Loader2 className="size-5 animate-spin" aria-hidden />
+                ) : isPlaying ? (
                   <Pause className="size-5" aria-hidden />
                 ) : (
                   <Play className="size-5" aria-hidden />

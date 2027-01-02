@@ -16,6 +16,7 @@ import {
   fetchCatalogTracks,
   getCachedPlaylist,
   isPlayableItem,
+  parsePlayableSource,
   PLAYBACK_STATE,
   PLAYER_WRAPPER_ENDPOINT,
   setCachedPlaylist,
@@ -74,6 +75,7 @@ export type WebPlayer = {
   syncWaiting: boolean;
 };
 
+const PRELOAD_AFTER_PLAY_MS = 3_000;
 const PRELOAD_BEFORE_END_MS = 15_000;
 const PREVIOUS_RESTART_THRESHOLD_MS = 3_000;
 
@@ -236,7 +238,7 @@ export function useWebPlayerState(): WebPlayer {
       listener(positionMs, durationMs);
     }
 
-    // 距曲尾不足 15 秒时静默预取队列下一首，减少切歌停顿。
+    // 播满 3 秒（或距曲尾不足 15 秒）后静默预取下一首的清单与首片，切歌与自然续播几乎零停顿。
     const engine = engineRef.current;
     const idx = activeIndexRef.current;
     const nextTrack = idx >= 0 ? activeQueueRef.current[idx + 1] : undefined;
@@ -244,7 +246,7 @@ export function useWebPlayerState(): WebPlayer {
       engine &&
       nextTrack &&
       durationMs > 0 &&
-      durationMs - positionMs <= PRELOAD_BEFORE_END_MS &&
+      (positionMs >= PRELOAD_AFTER_PLAY_MS || durationMs - positionMs <= PRELOAD_BEFORE_END_MS) &&
       preloadedForRef.current !== nextTrack.id
     ) {
       preloadedForRef.current = nextTrack.id;
@@ -458,6 +460,7 @@ export function useWebPlayerState(): WebPlayer {
     notifyTime(0, 0);
     const engine = engineRef.current;
     if (!engine) return;
+    engine.cancelPendingLoad();
     void runExclusive(async () => {
       engine.stop();
     });
@@ -470,13 +473,29 @@ export function useWebPlayerState(): WebPlayer {
       setOpen(true);
       openRef.current = true;
       setError(null);
-      if (PLAYER_WRAPPER_ENDPOINT) {
-        void ensureEngine().catch(() => {});
-      }
+      const source = parsePlayableSource(targetItem);
+      const warmEngine = PLAYER_WRAPPER_ENDPOINT
+        ? ensureEngine()
+            .then((engine) => {
+              engine.warmUp(source?.storefront);
+              return engine;
+            })
+            .catch(() => null)
+        : Promise.resolve(null);
 
       const isCurrentActive = activeRef.current && activeItemRef.current?.id === targetItem.id;
       const cached = getCachedPlaylist(targetItem.id);
       const playable = isPlayableItem(targetItem);
+
+      const preloadLeadTrack = (tracks: PlayerTrack[]) => {
+        const first = tracks[0];
+        if (!first || (activeRef.current && activeItemRef.current?.id === targetItem.id)) return;
+        void warmEngine.then((engine) => {
+          if (engine && itemRef.current?.id === targetItem.id) {
+            void engine.preload(first);
+          }
+        });
+      };
 
       if (cached && cached.length > 0) {
         setQueue(cached);
@@ -484,6 +503,7 @@ export function useWebPlayerState(): WebPlayer {
           isCurrentActive ? (activeQueueRef.current[activeIndexRef.current] ?? cached[0] ?? null) : null,
         );
         setStatus("ready");
+        preloadLeadTrack(cached);
         return;
       }
 
@@ -502,6 +522,7 @@ export function useWebPlayerState(): WebPlayer {
             activeNow ? (activeQueueRef.current[activeIndexRef.current] ?? tracks[0] ?? null) : null,
           );
           setStatus("ready");
+          preloadLeadTrack(tracks);
         } catch (err) {
           if (itemRef.current?.id === targetItem.id) {
             setError(describe(err));
@@ -517,7 +538,9 @@ export function useWebPlayerState(): WebPlayer {
     setOpen(true);
     openRef.current = true;
     if (PLAYER_WRAPPER_ENDPOINT) {
-      void ensureEngine().catch(() => {});
+      void ensureEngine()
+        .then((engine) => engine.warmUp())
+        .catch(() => {});
     }
   }, [ensureEngine]);
 
@@ -528,6 +551,7 @@ export function useWebPlayerState(): WebPlayer {
 
   const play = useCallback(() => {
     cancelSyncFollow();
+    engineRef.current?.cancelPendingLoad();
     void runExclusive(async () => {
       const currentItem =
         !openRef.current && activeItemRef.current ? activeItemRef.current : itemRef.current;
@@ -579,6 +603,7 @@ export function useWebPlayerState(): WebPlayer {
 
   const next = useCallback(() => {
     cancelSyncFollow();
+    engineRef.current?.cancelPendingLoad();
     void runExclusive(async () => {
       const engine = engineRef.current;
       const targetItem = activeItemRef.current;
@@ -598,6 +623,7 @@ export function useWebPlayerState(): WebPlayer {
 
   const previous = useCallback(() => {
     cancelSyncFollow();
+    engineRef.current?.cancelPendingLoad();
     void runExclusive(async () => {
       const engine = engineRef.current;
       const targetItem = activeItemRef.current;
@@ -628,6 +654,7 @@ export function useWebPlayerState(): WebPlayer {
   const playAt = useCallback(
     (index: number) => {
       cancelSyncFollow();
+      engineRef.current?.cancelPendingLoad();
       void runExclusive(async () => {
         const currentItem = itemRef.current;
         if (!currentItem) return;

@@ -6,6 +6,7 @@ import {
   findSegmentIndex,
   isTimeBuffered,
   mseMimeTypeForStream,
+  requiredKeyUriForSegment,
 } from "./hiro-player-engine.ts";
 import {
   formatAudioQuality,
@@ -74,4 +75,20 @@ test("音质策略统一优先 AAC 256 并回退 HE-AAC，formatAudioQuality 按
   });
   assert.equal(heAac.tier, "he-aac");
   assert.equal(heAac.label, "HE-AAC · 64 kbps");
+});
+
+test("requiredKeyUriForSegment 优先返回当前分片自己的密钥 URI（首片用共用 PREFETCH_KEY 即可起播）", () => {
+  const keys = ["skd://itunes.apple.com/P000000000/s1/e1", "skd://itunes.apple.com/p123/c6"];
+  assert.equal(
+    requiredKeyUriForSegment({ keyURI: "skd://itunes.apple.com/P000000000/s1/e1" }, keys),
+    "skd://itunes.apple.com/P000000000/s1/e1",
+  );
+  assert.equal(
+    requiredKeyUriForSegment({ keyURI: "skd://itunes.apple.com/p123/c6" }, keys),
+    "skd://itunes.apple.com/p123/c6",
+  );
+  assert.equal(
+    requiredKeyUriForSegment({ keyURI: "" }, keys),
+    "skd://itunes.apple.com/P000000000/s1/e1",
+  );
 });
