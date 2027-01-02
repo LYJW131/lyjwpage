@@ -1,7 +1,9 @@
 import type { AppleCacheKv } from "@shared/apple-cache";
 import {
+  isValidNumericCatalogId,
   resolveCatalogAlbumTracks,
   resolveCatalogPlaylistTracks,
+  resolveCatalogSongAlbum,
   resolveCatalogSongs,
   type CatalogTrack,
 } from "@shared/apple-catalog";
@@ -20,7 +22,7 @@ import type { ListeningItem, PlayingContainer, RecentTrack } from "@shared/types
 import { setTimeout as sleep } from "node:timers/promises";
 
 import { explain, ok, settings, skipMissing, type Job } from "../job";
-import { recordPlayableTrackIds } from "../player-allowlist";
+import { recordPlayableTrackIds, type PlayerAllowlistNamespace } from "../player-allowlist";
 import { epochMinute } from "../schedule";
 
 
@@ -287,12 +289,12 @@ export async function assembleRecentTracks(credentials: Credentials): Promise<Re
 }
 
 export async function prewarmRecentCatalogAndAllowlist(
-  env: { APPLE_CACHE?: AppleCacheKv; STORAGE_PREFIX?: string },
+  env: { APPLE_CACHE?: AppleCacheKv; CRON_SLOTS?: PlayerAllowlistNamespace },
   items: readonly ListeningItem[],
   container: PlayingContainer | null | undefined,
   recentTracks: readonly RecentTrack[],
 ): Promise<number> {
-  if (!env.APPLE_CACHE) return 0;
+  if (!env.APPLE_CACHE && !env.CRON_SLOTS) return 0;
 
   const ids = new Set<string>();
   for (const track of container?.tracks ?? []) {
@@ -306,6 +308,7 @@ export async function prewarmRecentCatalogAndAllowlist(
 
   const defaultSf = appleStorefront();
   const seenSources = new Set<string>();
+  const seenAlbums = new Set<string>();
   const catalogTasks: Array<Promise<CatalogTrack[]>> = [];
   for (const item of items) {
     const source = parsePlayableCatalogSource(item, defaultSf);
@@ -315,6 +318,7 @@ export async function prewarmRecentCatalogAndAllowlist(
     seenSources.add(key);
 
     if (source.kind === "album") {
+      seenAlbums.add(source.id);
       catalogTasks.push(resolveCatalogAlbumTracks(source.id, source.storefront));
     } else if (source.kind === "playlist") {
       catalogTasks.push(resolveCatalogPlaylistTracks(source.id, source.storefront));
@@ -322,6 +326,21 @@ export async function prewarmRecentCatalogAndAllowlist(
       ids.add(source.id);
       catalogTasks.push(resolveCatalogSongs([source.id], source.storefront));
     }
+  }
+
+  // 推断播放（elsewhere）用最近曲目首项查所属专辑并允许访客整专打开，顺手预热并登记该专辑全部曲目。
+  const topRecentSongId = recentTracks[0]?.songId ?? recentTracks[0]?.id ?? null;
+  if (topRecentSongId && isValidNumericCatalogId(topRecentSongId)) {
+    catalogTasks.push(
+      resolveCatalogSongAlbum(topRecentSongId, defaultSf)
+        .then((album) => {
+          if (!album || !isValidNumericCatalogId(album.id) || seenAlbums.has(album.id)) return [];
+          seenAlbums.add(album.id);
+          const albumSf = parsePlayableCatalogSource(album, defaultSf)?.storefront ?? defaultSf;
+          return resolveCatalogAlbumTracks(album.id, albumSf);
+        })
+        .catch(() => []),
+    );
   }
 
   const settled = await Promise.allSettled(catalogTasks);
@@ -333,7 +352,7 @@ export async function prewarmRecentCatalogAndAllowlist(
     }
   }
 
-  return recordPlayableTrackIds(env.APPLE_CACHE, ids, { prefix: env.STORAGE_PREFIX });
+  return recordPlayableTrackIds(env.CRON_SLOTS, ids);
 }
 
 export const appleRecentJob: Job = {
@@ -376,9 +395,8 @@ export const appleRecentJob: Job = {
           if (reply.traced) {
             await put(LAST_CHANGE_KEY, Date.now(), ACTIVE_HOLD_MS);
             await recordPlayableTrackIds(
-              env.APPLE_CACHE,
+              env.CRON_SLOTS,
               list.flatMap((track) => [track.id, track.songId]),
-              { prefix: env.STORAGE_PREFIX },
             ).catch(() => {});
           }
           return reply;
