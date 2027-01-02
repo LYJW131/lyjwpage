@@ -18,10 +18,10 @@ export const PROJECT_DOCS = {
   aiRules: { path: "workers/ai/AGENTS.md", note: "AI Worker invariants and the files that must change together (section 迁移与成对修改)" },
   collectorRules: { path: "workers/collector/AGENTS.md", note: "Collector Worker invariants and the files that must change together (section 须成对修改)" },
   ingressRules: { path: "workers/ingress/AGENTS.md", note: "Ingest Worker invariants and what a new report source must change together (section 新增来源要一起做)" },
-  apiWorker: { path: "workers/core/README.md", note: "core Worker (state core): endpoints, StateHub, WebSocket push, cron and public status reads" },
+  apiWorker: { path: "workers/core/README.md", note: "core Worker (state core): endpoints, StateHub, BeatSaberRoom (Meta Quest live status and spectating), WebSocket push, cron and public status reads" },
   aiWorker: { path: "workers/ai/README.md", note: "AI Worker: the Talk to God chat, model routing, quotas, site tools and public MCP" },
   visitorBuild: { path: "docs/build-routine.md", note: "Visitor collaboration: design sessions, signed plans, allowed paths, the GitHub Actions build workflow with plan review, build status and security boundaries" },
-  ingressWorker: { path: "workers/ingress/README.md", note: "Ingest Worker: reporter auth through Cloudflare Access, validation, splitting reports" },
+  ingressWorker: { path: "workers/ingress/README.md", note: "Ingest Worker: reporter auth through Cloudflare Access, validation, splitting reports, Meta Quest WebSocket ingest (/api/ingest/quest)" },
   collectorWorker: { path: "workers/collector/README.md", note: "Collector Worker: scheduled pulls from Apple Music, GitHub, Cloudflare and other services" },
   macHub: { repo: HUB_REPO, path: "README.md", note: "MacTelemetryHub, the macOS/iOS app that reports LYJW's Mac and iPhone (foreground app, music, chargers, activity rings)" },
   iosApp: { path: "apps/ios/README.md", note: "iOS app in this repo: system music, health reporting, widgets, shortcuts" },
@@ -29,7 +29,6 @@ export const PROJECT_DOCS = {
   agentsReporter: { path: "reporters/agents-reporter/README.md", note: "Reporter for coding agent account plans and rate limits" },
   embyReporter: { path: "reporters/emby-reporter/README.md", note: "Reporter for what LYJW watches on Emby" },
   playstationReporter: { path: "reporters/playstation-reporter/README.md", note: "Reporter for PlayStation presence, games and trophies" },
-  discordReporter: { path: "reporters/discord-reporter/README.md", note: "Reporter for Meta Quest playing status, read from Discord presence" },
 } as const satisfies Record<string, { repo?: string; path: string; note: string }>;
 
 export type ProjectDocKey = keyof typeof PROJECT_DOCS;

@@ -1,8 +1,13 @@
 import type { CollectorRpc } from "@shared/collector";
 import type { StateCoreRpc } from "@shared/state-core";
 
+// StateCore.fetch 由 core 私有入口承接 Quest WebSocket 升级；RPC 契约 shared/state-core.ts 保持只加不改。
+export type CoreBinding = StateCoreRpc & {
+  fetch(request: Request): Promise<Response>;
+};
+
 export interface Env {
-  CORE: StateCoreRpc;
+  CORE: CoreBinding;
   COLLECTOR?: CollectorRpc;
   IMAGES: R2Bucket;
   LAG?: KVNamespace;

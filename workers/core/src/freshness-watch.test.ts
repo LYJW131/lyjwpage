@@ -1,9 +1,11 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
+import { RESUME_STALE_MS, resumeMirror } from "@shared/emby-store";
 import { CRON_HEARTBEAT_EVERY_MINUTES } from "@shared/health";
-import { SERVER_STALE_MS } from "@shared/freshness";
+import { PLAYSTATION_STALE_MS, SERVER_STALE_MS } from "@shared/freshness";
 import { LAG_KEYS, readLag } from "@shared/lag";
+import { presenceMirror } from "@shared/playstation-store";
 import { QUEST_STALE_MS, questMirror } from "@shared/quest";
 import type { StorageCommand, StorageResult } from "@shared/storage-contract";
 import {
@@ -37,8 +39,24 @@ async function run(lag: ReturnType<typeof fakeLag>, hubRead = hub({})) {
 }
 
 const server = (age: number) => ({ [LAG_KEYS.server]: { updatedAt: NOW - age, data: {} } });
-const quest = (age: number) => ({
-  [questMirror.key]: { observedAt: NOW - age, receivedAt: NOW - age, discordStatus: "online", playing: null },
+const BEAT_SABER = {
+  name: "Beat Saber",
+  platform: "meta_quest",
+  details: null,
+  state: null,
+  startedAt: NOW - 60_000,
+  applicationId: null,
+  parentApplicationId: null,
+  largeImageUrl: "https://www.oculus.com/rich_presence/image/2448060205267927/",
+};
+const quest = (age: number, playing: unknown = null, receivedAge = age) => ({
+  [questMirror.key]: { observedAt: NOW - age, receivedAt: NOW - receivedAge, playing },
+});
+const playstation = (age: number) => ({
+  [presenceMirror.key]: { observedAt: NOW - age, online: false, playing: null },
+});
+const emby = (age: number) => ({
+  [resumeMirror.key]: { at: NOW - age, items: [] },
 });
 
 test("新鲜到断流发一条 stale 并记下状态", async () => {
@@ -65,10 +83,60 @@ test("断流到恢复发一条 recovered", async () => {
   assert.deepEqual((await readLag(lag, LAG_KEYS.freshnessWatch))?.data, { server: "fresh" });
 });
 
-test("StateHub 来源按 questNow 的口径判断断流", async () => {
-  const events = await run(fakeLag(), hub(quest(QUEST_STALE_MS)));
+test("Quest 只有活跃在玩未收尾才判断流，正常停玩后不再心跳不误报", async () => {
+  const activeStale = fakeLag();
+  const events = await run(activeStale, hub(quest(QUEST_STALE_MS, BEAT_SABER)));
   assert.deepEqual(events.map(({ source, state }) => [source, state]), [["quest", "stale"]]);
-  assert.deepEqual(await run(fakeLag(), hub(quest(QUEST_STALE_MS - 1))), []);
+  assert.equal(events[0]!.lastSeenAt, NOW - QUEST_STALE_MS);
+  assert.equal(events[0]!.ageMs, QUEST_STALE_MS);
+  assert.equal(events[0]!.thresholdMs, QUEST_STALE_MS);
+  assert.deepEqual((await readLag(activeStale, LAG_KEYS.freshnessWatch))?.data, { quest: "stale" });
+
+  assert.deepEqual(await run(fakeLag(), hub(quest(QUEST_STALE_MS - 1, BEAT_SABER))), []);
+
+  const skewed = await run(fakeLag(), hub(quest(10_000, BEAT_SABER, QUEST_STALE_MS)));
+  assert.deepEqual(skewed.map(({ source, state }) => [source, state]), [["quest", "stale"]]);
+  assert.equal(skewed[0]!.lastSeenAt, NOW - QUEST_STALE_MS);
+  assert.equal(skewed[0]!.ageMs, QUEST_STALE_MS);
+
+  const idleAtThreshold = fakeLag();
+  assert.deepEqual(await run(idleAtThreshold, hub(quest(QUEST_STALE_MS, null))), []);
+  const idleDayOld = fakeLag();
+  assert.deepEqual(await run(idleDayOld, hub(quest(24 * 3_600_000, null))), []);
+  assert.equal(idleAtThreshold.puts + idleDayOld.puts, 0);
+});
+
+test("Quest 活跃断流后，新心跳或正常停玩收尾都能恢复，坏记录不下结论", async () => {
+  const staleSeed = { [LAG_KEYS.freshnessWatch]: { updatedAt: 0, data: { quest: "stale" } } };
+
+  const byHeartbeat = fakeLag(staleSeed);
+  const heartbeatEvents = await run(byHeartbeat, hub(quest(10_000, BEAT_SABER)));
+  assert.deepEqual(heartbeatEvents.map(({ source, state }) => [source, state]), [["quest", "recovered"]]);
+  assert.deepEqual((await readLag(byHeartbeat, LAG_KEYS.freshnessWatch))?.data, { quest: "fresh" });
+
+  const byCleanStop = fakeLag(staleSeed);
+  const stopEvents = await run(byCleanStop, hub(quest(QUEST_STALE_MS + 60_000, null)));
+  assert.deepEqual(stopEvents.map(({ source, state }) => [source, state]), [["quest", "recovered"]]);
+  assert.deepEqual((await readLag(byCleanStop, LAG_KEYS.freshnessWatch))?.data, { quest: "fresh" });
+
+  const malformed = fakeLag(staleSeed);
+  assert.deepEqual(await run(malformed, hub({ [questMirror.key]: { observedAt: NOW, receivedAt: NOW } })), []);
+  assert.equal(malformed.puts, 0);
+});
+
+test("其他 StateHub 来源不放松：PlayStation 与 Emby 空闲超时照常报断流", async () => {
+  const events = await run(fakeLag(), hub({
+    ...playstation(PLAYSTATION_STALE_MS + 1),
+    ...emby(RESUME_STALE_MS + 1),
+  }));
+  assert.deepEqual(events.map(({ source, state }) => [source, state]), [
+    ["playstation", "stale"],
+    ["emby", "stale"],
+  ]);
+  assert.deepEqual(await run(fakeLag(), hub({
+    ...playstation(PLAYSTATION_STALE_MS),
+    ...emby(RESUME_STALE_MS),
+  })), []);
 });
 
 test("StateHub 读不到时不下结论，不把读故障报成恢复", async () => {

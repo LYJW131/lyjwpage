@@ -14,6 +14,7 @@
 - OTLP 路由（`/api/ingest/agents/otlp`）只认 JSON（可 gzip），要专属权限 `ingest:agents-otlp`、`ingest:mac-otlp` 或 `ingest:omarchy-otlp`，按凭据持有的那个分来源（`src/worker.ts#OTLP_SOURCES`），不看 payload 自报的属性；`ingest:agents` 不能写它。Claude Code 遥测的环境变量只配在云端环境设置里，不进仓库、不配在 Mac（Mac 由 ccusage 统计）；Omarchy 那台机器没有 ccusage，在本机配，用 Omarchy 那把 token（`README.md#claude-codeomarchy`）；Mac 上的 Devin CLI 用 Mac 那把 token 直接推（`README.md#devin-climac`）。
 - 播放事件路由（`/api/ingest/mac/otlp`、`/api/ingest/omarchy/otlp`）收那台机器上音乐播放器（Ringo）发的 OTLP/HTTP 日志，protobuf 与 JSON 都认（可 gzip），用那台机器的那把 token，权限 `ingest:mac-otlp` / `ingest:omarchy-otlp`（`src/worker.ts#PLAYER_OTLP_PATHS`）。收敛在 `shared/ingest/player.ts`，之后和别的来源同一套拆分：补全 → 状态核心的播放器那一格 → D1 `listening_events` 逐条归档。
 - 重置卡路由（`/api/ingest/agents/cards`）只写可滞后层 KV 的独立键、不经状态核心，权限 `ingest:agents-cards` 只给云端那把；拿它写不了限额；限额上报里认出用了卡时，`src/lag-ingest.ts` 在同一个键里划掉一张（`README.md#重置卡张数`）。
+- Quest 路由（`/api/ingest/quest`）不再走 HTTP POST 与 `prepareIngest`：只接受 `GET` + `Upgrade: websocket` + `ingest:quest`（预览 403、非 GET 405、非升级 426），鉴权后剥离所有客户端头与查询参数，经 `env.CORE.fetch(new Request("https://core/quest", { headers: { Upgrade: "websocket" } }))` 直达私有 `StateCore.fetch`；`shared/ingest/quest.ts#PreparedQuestReport` 仅留给 core 内部提交。
 
 ## 新增来源要一起做
 

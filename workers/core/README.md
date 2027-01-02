@@ -374,7 +374,7 @@ cron 心跳与 `HEAD /api/version` 在线探测都不经过数据链路，上报
 
 | 来源（`freshness.source`） | 读哪里 | 时刻字段 | 阈值 |
 | --- | --- | --- | --- |
-| `quest` | StateHub `questMirror` | `observedAt` | `shared/quest.ts#QUEST_STALE_MS`，判法就是 `questNow` 的 `available` |
+| `quest` | StateHub `questMirror` | `observedAt` 与 `receivedAt` 中较早的一个 | 仅在 `playing` 非空且超过 `shared/quest.ts#QUEST_STALE_MS` 时告警。已退出游戏的头显无需持续上报 |
 | `playstation` | StateHub `presenceMirror` | `observedAt` | `shared/freshness.ts#PLAYSTATION_STALE_MS` |
 | `emby` | StateHub `resumeMirror`（续播列表，上报器至少每 `FULL_PUSH_INTERVAL_MS` 整推一次） | `at` | `shared/emby-store.ts#RESUME_STALE_MS` |
 | `server` | LAG `server:v1` | `updatedAt` | `SERVER_STALE_MS` |
@@ -589,7 +589,7 @@ misaka-jp 上的 server-reporter 与 agents-reporter 每封报文顶上带一个
 
 ## Quest 实时游戏状态
 
-`/api/status/quest/now` 从 StateHub SQLite 读取最新 Quest 快照。`available` 区分可信空闲与断流，陈旧窗口由 `shared/quest.ts#QUEST_STALE_MS` 定义；过期保留观测时刻，`playing` 返回空值。上报带的 `discordStatus`（Discord 账号的在线状态）只存不出：公开快照与推送都不带，它单独变化也不推送。内容变化或断流后的恢复发送 `quest-now`，普通心跳仅更新存储；按 `observedAt` 拒绝旧值与重复报告。首页的 Now Playing 卡读这个视图，「在玩」有无切换时失效首屏标签 `quest-now`。游戏道（Pulse 的 `gaming`）由 PlayStation 与 Quest 合并写入（`src/stores/quest.ts`、`src/stores/playstation.ts`）：Quest 在玩时记 Quest 的游戏（`shared/pulse-timeline.ts#questGamingFacts`，`titleId` 带 `quest:` 前缀），这期间 PS 的上报不改写游戏道；Quest 从在玩变为不在玩时交还 PS 的状态，PS 也已过期就记离线；其余时候游戏道只由 PS 写。上报入口与信封见 [Ingress](../ingress/README.md#quest-实时游戏状态)。
+`/api/status/quest/now` 从 StateHub SQLite 读取最新 Quest 快照。`available` 区分可信空闲与断流，陈旧窗口由 `shared/quest.ts#QUEST_STALE_MS` 定义；过期保留观测时刻，`playing` 返回空值。BeatSaberLive 上报的前台状态独立于歌曲状态，暂停、退回选曲菜单都保留在玩卡片。内容变化或断流后的恢复发送 `quest-now`，普通心跳仅更新存储；按 `observedAt` 拒绝旧值与重复报告。首页的 Now Playing 卡读这个视图，「在玩」有无切换时失效首屏标签 `quest-now`。游戏道（Pulse 的 `gaming`）由 PlayStation 与 Quest 合并写入（`src/stores/quest.ts`、`src/stores/playstation.ts`）：Quest 在玩时记 Quest 的游戏（`shared/pulse-timeline.ts#questGamingFacts`，`titleId` 带 `quest:` 前缀），这期间 PS 的上报不改写游戏道；Quest 从在玩变为不在玩时交还 PS 的状态，PS 也已过期就记离线；其余时候游戏道只由 PS 写。上报入口见 [Ingress](../ingress/README.md#quest-实时游戏状态)。
 
 ## Beat Saber 观战
 

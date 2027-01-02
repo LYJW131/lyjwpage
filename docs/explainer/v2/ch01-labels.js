@@ -302,26 +302,36 @@
     tag(x, tr("ch01.psnLogin"), sx, sy - 64, pa, { px: 28, color: P.ink2, align: "center" });
   }
 
-  const CONTS = [[P.coral, "server-reporter", "/api/ingest/server", "ch01.srv"], [P.butter, "agents-reporter", "/api/ingest/agents", "ch01.agents"], [P.sky, "discord-reporter", "/api/ingest/quest", "ch01.quest"]];
+  const CONTS = [[P.coral, "server-reporter", "/api/ingest/server", "ch01.srv"], [P.butter, "agents-reporter", "/api/ingest/agents", "ch01.agents"]];
+  const QUEST = [P.sky, "BeatSaberLive", "/api/ingest/quest", "ch01.quest"];
   function tokyoLabels(x, e, b) {
     const st = STOP.TOKYO, a = live(st, b);
     if (a <= 0) return;
     const { TOKYO } = L();
-    const [tx, ty] = pr(2250, -440, TOKYO.z + 220);
+    const [tx, ty] = pr(2250, -440, TOKYO.z + 185);
     tag(x, tr("ch01.tokyo"), tx - 40, ty - 50, a, { px: 30 });
     text(x, "misaka-jp", tx - 40, ty + 14, { font: MONO(28), color: P.ink2, alpha: a });
+    const card = (col, name, ep, key, lx, ly, ka) => {
+      plate(x, lx - 20, ly - 72, 760, 112, ka);
+      text(x, `${name} → ${ep}`, lx, ly - 28, { font: MONO(28), color: P.ink, alpha: ka });
+      text(x, tr(key), lx, ly + 18, { font: SANS(30), color: P.ink2, alpha: ka });
+      keyGlyph(x, lx + 700, ly - 36, col, ka, -0.3);
+    };
     CONTS.forEach(([col, name, ep, key], i) => {
       const t = AT.boxes[i], ka = a * prog(b, t, t + 0.08);
       if (ka <= 0) return;
       const [ax, ay] = pr(2150, -324, TOKYO.z + 12 + i * 58 + 30);
       const lx = 110, ly = 520 - i * 150;
       lead(x, [[ax, ay], [lx + 760, ay], [lx + 760, ly - 14]], ka, tone(col, 0.3));
-      plate(x, lx - 20, ly - 72, 760, 112, ka);
-      text(x, `${name} → ${ep}`, lx, ly - 28, { font: MONO(28), color: P.ink, alpha: ka });
-      text(x, tr(key), lx, ly + 18, { font: SANS(30), color: P.ink2, alpha: ka });
-      keyGlyph(x, lx + 700, ly - 36, col, ka, -0.3);
+      card(col, name, ep, key, lx, ly, ka);
       if (b >= t) { const [gx, gy] = pr(2255, -362, TOKYO.z + 40 + i * 58); glow(e, gx, gy, 110, 0.4 * impact(b, t, 0.25)); }
     });
+    const [qCol, qName, qEp, qKey] = QUEST, qt = AT.boxes[2], qa = a * prog(b, qt, qt + 0.08);
+    if (qa > 0) {
+      const lx = 110, ly = 186;
+      card(qCol, qName, qEp, qKey, lx, ly, qa);
+      if (b >= qt) glow(e, lx + 700, ly - 36, 90, 0.45 * impact(b, qt, 0.25));
+    }
   }
 
   function codeLabels(x, e, b) {

@@ -8,7 +8,6 @@ on:
       - reporters/server-reporter/**
       - reporters/emby-reporter/**
       - reporters/playstation-reporter/**
-      - reporters/discord-reporter/**
       - .github/workflows/build-reporters.yml
   pull_request:
     paths:
@@ -16,7 +15,6 @@ on:
       - reporters/server-reporter/**
       - reporters/emby-reporter/**
       - reporters/playstation-reporter/**
-      - reporters/discord-reporter/**
       - .github/workflows/build-reporters.yml
   workflow_dispatch:
 
@@ -49,9 +47,6 @@ jobs:
             emby-reporter:
               - reporters/emby-reporter/**
               - .github/workflows/build-reporters.yml
-            discord-reporter:
-              - reporters/discord-reporter/**
-              - .github/workflows/build-reporters.yml
             playstation-reporter:
               - reporters/playstation-reporter/**
               - .github/workflows/build-reporters.yml
@@ -61,10 +56,10 @@ jobs:
           CHANGED: ${{ steps.filter.outputs.changes }}
         run: |
           if [ "$GITHUB_EVENT_NAME" = workflow_dispatch ]; then
-            CHANGED='["agents-reporter","server-reporter","emby-reporter","playstation-reporter","discord-reporter"]'
+            CHANGED='["agents-reporter","server-reporter","emby-reporter","playstation-reporter"]'
           fi
           echo "images=${CHANGED:-[]}" >> "$GITHUB_OUTPUT"
-          echo "misaka=$(echo "${CHANGED:-[]}" | jq -c '[.[] | select(. == "server-reporter" or . == "agents-reporter" or . == "discord-reporter")]')" >> "$GITHUB_OUTPUT"
+          echo "misaka=$(echo "${CHANGED:-[]}" | jq -c '[.[] | select(. == "server-reporter" or . == "agents-reporter")]')" >> "$GITHUB_OUTPUT"
 
   build:
     needs: changes
