@@ -763,6 +763,9 @@ export class HiroPlayerEngine {
     };
 
     const neededKeyPromise = this.ensureSessionKey(session, neededUri, false, signal);
+    // 提前挂上空 catch 防止 openPromise 先抛错或被 cancelPendingLoad 中断时产生 unhandledrejection，不影响下方 Promise.all 抛错。
+    void segBytesPromise.catch(() => undefined);
+    void neededKeyPromise.catch(() => undefined);
     // 首片用共用 PREFETCH_KEY 即可立刻起播，曲目专属密钥放后台并行拉取，不阻塞首帧出声。
     this.prefetchRemainingSessionKeys(session, neededUri);
 

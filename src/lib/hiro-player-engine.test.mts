@@ -264,3 +264,82 @@ test("HiroPlayerEngine 加载失败或 cancelPendingLoad 中断后清空 current
     }
   });
 });
+
+test("attachMseStream 等待 sourceopen 期间被 cancelPendingLoad 中断时不产生 unhandledRejection", async () => {
+  await withMockAudioDom(async () => {
+    const originalMediaSource = (globalThis as { MediaSource?: unknown }).MediaSource;
+    const originalCreateObjectURL = URL.createObjectURL;
+    const originalRevokeObjectURL = URL.revokeObjectURL;
+    const originalFetch = globalThis.fetch;
+    const unhandled: unknown[] = [];
+    const onUnhandled = (reason: unknown) => unhandled.push(reason);
+    process.on("unhandledRejection", onUnhandled);
+
+    class MockMediaSource extends EventTarget {
+      readyState = "closed";
+      static isTypeSupported() {
+        return true;
+      }
+    }
+
+    (globalThis as { MediaSource?: unknown }).MediaSource = MockMediaSource;
+    URL.createObjectURL = () => "blob:mock-mse";
+    URL.revokeObjectURL = () => {};
+    globalThis.fetch = (async () => {
+      throw new Error("seg fetch failed before sourceopen");
+    }) as typeof fetch;
+
+    try {
+      const track = {
+        id: "1440893782",
+        name: "Test",
+        artistName: "Artist",
+        albumName: "Album",
+        durationMs: 200_000,
+        artworkUrl: null,
+        url: null,
+        hasLyrics: false,
+        storefront: "cn",
+        enhancedHls: "https://cdn.example/master.m3u8",
+      };
+
+      const engine = new HiroPlayerEngine({}, "/api/player/key", {
+        fetchImpl: (async () => Response.json({ code: 503, msg: "down" }, { status: 503 })) as typeof fetch,
+        resolver: {
+          resolve: async () => ({
+            id: track.id,
+            codec: "aac",
+            durationSec: 200,
+            cleanInit: new Uint8Array([1, 2, 3, 4]),
+            mediaPlaylist: {
+              segments: [
+                {
+                  url: "https://cdn.example/seg0.m4s",
+                  duration: 6,
+                  keyURI: "skd://itunes.apple.com/P1/s1/e1",
+                },
+              ],
+              keys: ["skd://itunes.apple.com/P1/s1/e1"],
+              duration: 200,
+            },
+          }),
+        } as never,
+      });
+
+      const pending = engine.load(track);
+      await new Promise((r) => setTimeout(r, 15));
+      engine.cancelPendingLoad();
+      await pending;
+      await new Promise((r) => setTimeout(r, 25));
+
+      assert.equal(unhandled.length, 0);
+      assert.equal(engine.currentTrackId, null);
+    } finally {
+      process.off("unhandledRejection", onUnhandled);
+      (globalThis as { MediaSource?: unknown }).MediaSource = originalMediaSource;
+      URL.createObjectURL = originalCreateObjectURL;
+      URL.revokeObjectURL = originalRevokeObjectURL;
+      globalThis.fetch = originalFetch;
+    }
+  });
+});

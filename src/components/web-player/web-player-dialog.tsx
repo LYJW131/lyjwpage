@@ -166,9 +166,12 @@ export function WebPlayerDialog({ player }: { player: WebPlayer }) {
     [player],
   );
 
+  const { subscribeTime, getTimeSnapshot } = player;
+  const nowPlayingDurationMs = player.nowPlaying?.durationMs ?? 0;
+
   // 进度订阅不依赖 isDragging，避免重订阅首帧覆盖刚提交的位置。
   useEffect(() => {
-    if (!player.isItemActive) {
+    if (!isItemActive) {
       return;
     }
 
@@ -186,15 +189,15 @@ export function WebPlayerDialog({ player }: { player: WebPlayer }) {
       setActivePositionMs(currentMs);
       if (durMs > 0) {
         setActiveDurationMs(durMs);
-      } else if (player.nowPlaying?.durationMs) {
-        setActiveDurationMs(player.nowPlaying.durationMs);
+      } else if (nowPlayingDurationMs) {
+        setActiveDurationMs(nowPlayingDurationMs);
       }
     };
 
-    const initial = player.getTimeSnapshot();
+    const initial = getTimeSnapshot();
     onTime(initial.positionMs, initial.durationMs);
-    return player.subscribeTime(onTime);
-  }, [player]);
+    return subscribeTime(onTime);
+  }, [isItemActive, subscribeTime, getTimeSnapshot, nowPlayingDurationMs]);
 
   return (
     <Modal titleId={titleId} onClose={player.closeDialog} className="max-w-md">

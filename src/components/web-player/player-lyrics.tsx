@@ -22,6 +22,7 @@ export function PlayerLyrics({
   active: boolean;
   seekEvent?: { targetMs: number; at: number } | null;
 }) {
+  const { playbackState, subscribeTime, getTimeSnapshot } = player;
   const songId = active ? catalogItemId(nowPlaying?.id) : null;
   const hasLyrics = nowPlaying?.hasLyrics ?? true;
   const { lyrics, songwriters, isLoading } = useLyrics(
@@ -42,10 +43,10 @@ export function PlayerLyrics({
   if (seekEvent !== prevSeekEvent) {
     setPrevSeekEvent(seekEvent);
     if (seekEvent && songId) {
-      const { durationMs } = player.getTimeSnapshot();
+      const { durationMs } = getTimeSnapshot();
       setAnchor({
         source: "apple-music",
-        state: player.playbackState === PLAYBACK_STATE.playing ? "playing" : "paused",
+        state: playbackState === PLAYBACK_STATE.playing ? "playing" : "paused",
         title: nowPlaying?.name ?? null,
         artist: nowPlaying?.artistName ?? null,
         album: nowPlaying?.albumName ?? null,
@@ -61,7 +62,7 @@ export function PlayerLyrics({
 
   useEffect(() => {
     if (!songId) return;
-    const isPlaying = player.playbackState === PLAYBACK_STATE.playing;
+    const isPlaying = playbackState === PLAYBACK_STATE.playing;
 
     const syncAnchor = (posMs: number, durMs: number) => {
       setAnchor({
@@ -79,18 +80,18 @@ export function PlayerLyrics({
       });
     };
 
-    const initial = player.getTimeSnapshot();
+    const initial = getTimeSnapshot();
     syncAnchor(initial.positionMs, initial.durationMs);
 
     // 正常播放不重建歌词锚点，避免音频时间戳抖动打断平滑推进。
-    return player.subscribeTime((currentMs, durMs) => {
+    return subscribeTime((currentMs, durMs) => {
       if (!anchorRef.current || !isPlaying) return;
       const estimatedMs = trackPositionMs(anchorRef.current, Date.now());
       if (Math.abs(currentMs - estimatedMs) > 1500) {
         syncAnchor(currentMs, durMs);
       }
     });
-  }, [player, player.playbackState, songId, nowPlaying]);
+  }, [playbackState, subscribeTime, getTimeSnapshot, songId, nowPlaying]);
 
   if (!songId) return null;
   if (!lyrics && !isLoading) return null;
