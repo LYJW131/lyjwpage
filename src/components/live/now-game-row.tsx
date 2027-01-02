@@ -71,7 +71,10 @@ export function NowGameRow({
         )}
       </div>
       {startedAt != null && (
-        <div className="shrink-0 text-2xl font-medium leading-none sm:text-3xl" suppressHydrationWarning>
+        <div
+          className={cn("shrink-0 text-2xl font-medium leading-none sm:text-3xl", compactMobileDetail && "max-w-11 text-right sm:max-w-none")}
+          suppressHydrationWarning
+        >
           {elapsed(Math.max(0, now - startedAt))}
         </div>
       )}
