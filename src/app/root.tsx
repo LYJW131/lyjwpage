@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect } from "react";
 import {
   isRouteErrorResponse,
   Links,
+  matchPath,
   Meta,
   Outlet,
   ScrollRestoration,
@@ -119,6 +120,7 @@ function BootAttributes() {
 export function Layout({ children }: { children: React.ReactNode }) {
   const { pathname } = useLocation();
   const earlyLiveSocket = pathname === "/" && !MAINTENANCE ? liveSocketUrl() : null;
+  const suppressBackdrop = Boolean(matchPath("/beatsaber", pathname));
 
   return (
     <html lang="en" suppressHydrationWarning className="h-full">
@@ -139,7 +141,7 @@ export function Layout({ children }: { children: React.ReactNode }) {
       <body className="flex min-h-full flex-col">
         <BootAttributes />
         <PsPlusSprite />
-        <SpaceBackdrop />
+        {suppressBackdrop ? null : <SpaceBackdrop />}
         <ThemeProvider>{children}</ThemeProvider>
         <ExternalLinkGuard />
         <PwaRegistration />
