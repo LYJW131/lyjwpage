@@ -1,4 +1,4 @@
-import type { RoomBroadcastMessage } from "@shared/beatsaber-protocol";
+import type { RoomBroadcastMessage, StateEventPayload } from "@shared/beatsaber-protocol";
 import { BeatSaberRoomState } from "@shared/beatsaber-room-state";
 import { decodeCoverJpegBytes, parseIngestControlMessage, parseViewerControlMessage } from "@shared/beatsaber-validate";
 import type { PreparedQuestReport } from "@shared/ingest/quest";
@@ -241,8 +241,7 @@ export class BeatSaberRoomController {
     }
 
     if (this.lifecycle.graceUntil !== null && now >= this.lifecycle.graceUntil) {
-      this.activeCover = null;
-      this.room.endAndReset(now, "quit");
+      this.endAndReset(now);
       await this.questSync.commitClear(now);
       await this.questSync.drain();
       await this.syncAlarm(now);
@@ -252,9 +251,8 @@ export class BeatSaberRoomController {
     if (this.lifecycle.active && this.lifecycle.graceUntil === null) {
       const silent = now - this.sockets.getLastPublisherSeenAt() >= this.config.publisherSilenceMs;
       if (!this.sockets.findActivePublisher() || silent) {
-        this.activeCover = null;
         this.sockets.closeActivePublishers(1001, "Publisher silent");
-        this.room.endAndReset(now, "quit");
+        this.endAndReset(now);
         await this.questSync.commitClear(now);
         await this.questSync.drain();
         await this.syncAlarm(now);
@@ -264,7 +262,7 @@ export class BeatSaberRoomController {
 
     if (this.lifecycle.reannounceDeadline !== null && now >= this.lifecycle.reannounceDeadline) {
       if (!this.room.getSession() && this.lifecycle.liveSessionId !== null) {
-        this.activeCover = null;
+        this.endAndReset(now);
         this.clearEvictedLevelMeta();
         if (this.lifecycle.active) {
           await this.questSync.commitPlaying(null, null, now, BEAT_SABER_COVER_URL);
@@ -334,8 +332,7 @@ export class BeatSaberRoomController {
     this.sockets.persistPublisherMark(ws, mark, now, active);
 
     if (!active) {
-      this.activeCover = null;
-      this.room.endAndReset(now, "quit");
+      this.endAndReset(now);
       if (this.lifecycle.active || this.lifecycle.graceUntil !== null || this.lifecycle.liveSessionId !== null) {
         await this.questSync.commitClear(now);
       } else if (this.lifecycle.endedAt !== null) {
@@ -380,6 +377,7 @@ export class BeatSaberRoomController {
         await this.syncAlarm(now);
         return;
       }
+      this.endAndReset(now);
       this.clearEvictedLevelMeta();
     } else {
       this.lifecycle.graceUntil = null;
@@ -496,11 +494,7 @@ export class BeatSaberRoomController {
         // 断线或休眠期间单曲已结束：只向在线观众补发 state:end，绝不回播旧动作。
         this.sockets.recordPublisherSeen(now);
         this.sockets.persistPublisherMark(ws, mark, now, true);
-        this.activeCover = null;
-        this.sockets.broadcastJson({
-          type: "state",
-          data: { event, status: "ended", stats: this.room.getStats(now), serverNowMs: now },
-        });
+        this.endAndReset(now, event);
         this.clearEvictedLevelMeta();
         this.lifecycle.endedAt = null;
         this.lifecycle.graceUntil = null;
@@ -600,6 +594,22 @@ export class BeatSaberRoomController {
     await this.persistLifecycle();
     await this.syncAlarm(now);
     this.sockets.retirePublisher(ws, mark, 1012, "Session state reset");
+  }
+
+  private endAndReset(now: number, event?: StateEventPayload): void {
+    this.activeCover = null;
+    const sessionId = this.lifecycle.liveSessionId;
+    // 休眠只保留会话 ID 和连接。内存中已无房间时，在线观众仍需要结束事件。
+    if (this.room.endAndReset(now) || sessionId === null) return;
+    this.sockets.broadcastJson({
+      type: "state",
+      data: {
+        event: event ?? { sessionId, type: "end", reason: "quit", songTime: 0, atMs: now },
+        status: "ended",
+        stats: this.room.getStats(now),
+        serverNowMs: now,
+      },
+    });
   }
 
   private clearEvictedLevelMeta(): void {

@@ -597,8 +597,8 @@ misaka-jp 上的 server-reporter 与 agents-reporter 每封报文顶上带一个
 
 WebSocket v2 的姿态批次有 28 字节小端包头，类型 1 表示实时帧，类型 2 表示追帧。每帧有 23 个单精度浮点数，依次为歌曲时间（秒）、帧率、头部与左右手的位置和四元数。JSON 消息中，`session_start` 的可选 `environment.chart` 只用于预先画出物体与灯光。计分使用 `notes` 和对应的 `notePatches`。
 
-前台状态和单局状态分开处理。仅连接上报端不会产生在玩记录。回到菜单时结束单局，前台心跳仍能维持 Quest 在玩状态。明确退后台或断线超时后，房间通过原有 Quest 写入路径收起在玩状态。
+前台状态和单局状态分开处理。仅连接上报端不会产生在玩记录。回到菜单时结束单局，前台心跳仍能维持 Quest 在玩状态。明确退后台或断线超时后，房间通过原有 Quest 写入路径收起在玩状态。即使房间已休眠，在线观众仍会收到本局结束通知。
 
-打歌或暂停时，`QuestPlaying.largeImageUrl` 指向 `GET /api/beatsaber/cover/<32 位小写十六进制标识>`。标识由当前会话和封面共同决定。房间只在内存中保留这首歌的 JPEG，原图上限 96 KiB。换歌或退出后，旧地址在源站返回 404。回到菜单、没有图片或图片加载失败时使用站内[游戏封面](../../public/quest/beat-saber.webp)，图片来自 [Meta 的 Beat Saber 游戏状态图](https://www.oculus.com/rich_presence/image/2448060205267927/)。
+打歌或暂停时，`QuestPlaying.largeImageUrl` 指向 `GET /api/beatsaber/cover/<32 位小写十六进制标识>`。标识由当前会话和封面共同决定。房间只在内存中保留这首歌的 JPEG，原图上限 96 KiB。换歌或退出后，旧地址在源站返回 404。回到菜单、没有图片或图片加载失败时使用站内[游戏封面](../../public/quest/beat-saber.webp)，图片来自 [Meta 的 Beat Saber 游戏状态图](https://www.oculus.com/rich_presence/image/2448060205267927/)。导出 Quest 卡片时，site 经 core 绑定读取同一张歌曲封面，读取中断或过期时内联游戏图。
 
 房间把前台、暂停、会话标识、歌名、难度、封面路径和退场重试时刻写入自己的 SQLite。休眠会释放谱面、判定、姿态和封面字节。仍在曲中时，房间请求头显重连并重新发送开曲信息。首页写入按顺序在后台执行，避免等候 StateHub 时阻塞姿态转发。

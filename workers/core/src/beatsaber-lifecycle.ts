@@ -1,9 +1,7 @@
 import { BEATSABER_INGEST_INTERNAL_PATH, BEATSABER_LIVE_PATH } from "@shared/beatsaber-protocol";
 import { isAllowedOrigin, type OriginEnv } from "@shared/http-origins";
 import { object } from "@shared/json";
-import { BEAT_SABER_COVER_URL } from "@shared/quest";
-
-import { parseBeatSaberCoverToken } from "./beatsaber-quest";
+import { BEAT_SABER_COVER_URL, parseBeatSaberCoverToken } from "@shared/quest";
 
 export const BEATSABER_ROOM_ID = "global-apac";
 export const RECONNECT_GRACE_MS = 12_000;

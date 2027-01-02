@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { BEAT_SABER_COVER_URL, BEAT_SABER_SONG_COVER_PREFIX, questMirror } from "@shared/quest";
+import { BEAT_SABER_COVER_URL, BEAT_SABER_SONG_COVER_PREFIX, questMirror, parseBeatSaberCoverToken } from "@shared/quest";
 import { installTestStorage } from "@shared/testing/fake-storage";
 
 import {
@@ -13,7 +13,6 @@ import {
 import {
   BEAT_SABER_COVER_CACHE_CONTROL,
   buildBeatSaberPlaying,
-  parseBeatSaberCoverToken,
   serveBeatSaberCoverRequest,
   serveRoomCoverRequest,
   validateBeatSaberCoverRequest,
@@ -83,7 +82,6 @@ test("封面路由守卫与 core 入口：严格 GET、拒 query、无 Origin �
     }
   }
 
-  // buildBeatSaberPlaying 永不接受 data: 或任意外链，只认同源 32 位 hex 封面路径或原游戏封面。
   assert.equal(buildBeatSaberPlaying({ startedAt: 1, details: "A", state: "Hard", largeImageUrl: COVER_A }).largeImageUrl, BEAT_SABER_COVER_URL);
   assert.equal(buildBeatSaberPlaying({ startedAt: 1, details: "A", state: "Hard", largeImageUrl: "https://evil.invalid/x.jpg" }).largeImageUrl, BEAT_SABER_COVER_URL);
   assert.equal(
@@ -91,7 +89,6 @@ test("封面路由守卫与 core 入口：严格 GET、拒 query、无 Origin �
     `${BEAT_SABER_SONG_COVER_PREFIX}${validToken}`,
   );
 
-  // 验证 core 路由与 DO 内部 /cover/<token> 端到端响应头、状态码与拦截行为。
   const fetchedUrls: string[] = [];
   const serve = (request: Request) =>
     serveBeatSaberCoverRequest(request, env, (token) => {
@@ -116,7 +113,6 @@ test("封面路由守卫与 core 入口：严格 GET、拒 query、无 Origin �
   assert.equal(missRes.headers.get("Cache-Control"), "no-store");
   assert.equal(missRes.headers.get("X-Content-Type-Options"), "nosniff");
 
-  // DO 内部 /cover/ 同样防御非法方法、query 与畸形 token。
   assert.equal((await serveRoomCoverRequest(new Request(`https://beatsaber/cover/${validToken}`, { method: "HEAD" }), async () => new Uint8Array(JPEG_A))).status, 405);
   assert.equal((await serveRoomCoverRequest(new Request(`https://beatsaber/cover/${validToken}?x=1`), async () => new Uint8Array(JPEG_A))).status, 400);
   assert.equal((await serveRoomCoverRequest(new Request("https://beatsaber/cover/not-hex"), async () => new Uint8Array(JPEG_A))).status, 404);
@@ -137,7 +133,6 @@ test("歌曲封面完整生命周期：开曲、暂停、同曲重连、切歌�
     assert.equal(h.liveEvents.filter((e) => e.type === "quest-now").length, 1);
     assert.deepEqual(h.invalidatedTags, [["quest-now"]]);
 
-    // 1. 开曲 A（带合法 JPEG）：下发同源 32 位小写 hex 路径，不落库 base64，推送 1 次 quest-now，不误清首页缓存。
     h.advance(2_000);
     await ctrl.onMessage(pub, sessionStartMsg("song-a", h.now(), { songName: "Song A", cover: COVER_A }));
     await h.flush();
@@ -153,7 +148,6 @@ test("歌曲封面完整生命周期：开曲、暂停、同曲重连、切歌�
     assert.equal(h.liveEvents.filter((e) => e.type === "quest-now").length, 2);
     assert.equal(h.invalidatedTags.length, 1);
 
-    // 2. 暂停与暂停期间心跳：封面仍可读、路径不变、不重复推、不误清缓存、保留 startedAt。
     h.advance(1_000);
     await ctrl.onMessage(pub, JSON.stringify({
       type: "state",
@@ -170,7 +164,6 @@ test("歌曲封面完整生命周期：开曲、暂停、同曲重连、切歌�
     assert.equal(h.invalidatedTags.length, 1);
     assert.deepEqual(await ctrl.getActiveCover(tokenA), JPEG_A);
 
-    // 3. 同曲未休眠重连：重发 session_start + pause 不换封面路径、不重复推、保留 startedAt。
     const pub2 = h.addSocket("publisher");
     h.advance(500);
     await ctrl.onIngestConnect(pub2);
@@ -186,7 +179,6 @@ test("歌曲封面完整生命周期：开曲、暂停、同曲重连、切歌�
     assert.equal(h.invalidatedTags.length, 1);
     assert.deepEqual(await ctrl.getActiveCover(tokenA), JPEG_A);
 
-    // 4. 切歌 B（带新封面 B）：换新 token、旧图 A 立即 404 不串图、保留 startedAt、推送 1 次、不误清首页缓存。
     h.advance(2_000);
     await ctrl.onMessage(pub2, sessionStartMsg("song-b", h.now(), { songName: "Song B", cover: COVER_B }));
     await h.flush();
@@ -199,7 +191,6 @@ test("歌曲封面完整生命周期：开曲、暂停、同曲重连、切歌�
     assert.equal(h.liveEvents.filter((e) => e.type === "quest-now").length, 3);
     assert.equal(h.invalidatedTags.length, 1);
 
-    // 5. 切歌 C（缺图或非法封面）：回原游戏 URL、旧图 B 立即 404、保留 startedAt。
     h.advance(2_000);
     await ctrl.onMessage(pub2, sessionStartMsg("song-c", h.now(), { songName: "Song C", cover: "https://evil.invalid/c.jpg" }));
     await h.flush();
@@ -210,7 +201,6 @@ test("歌曲封面完整生命周期：开曲、暂停、同曲重连、切歌�
     assert.equal(h.liveEvents.filter((e) => e.type === "quest-now").length, 4);
     assert.equal(h.invalidatedTags.length, 1);
 
-    // 6. 开曲 D 后单曲结束回菜单：旧图 D 立即 404（即便在 30s ended linger 内）、切回游戏 URL、保留 startedAt。
     h.advance(2_000);
     await ctrl.onMessage(pub2, sessionStartMsg("song-d", h.now(), { songName: "Song D", cover: COVER_A }));
     await h.flush();
@@ -231,7 +221,6 @@ test("歌曲封面完整生命周期：开曲、暂停、同曲重连、切歌�
     assert.equal(menuAgain?.startedAt, tStart);
     assert.equal(h.invalidatedTags.length, 1);
 
-    // 7. 退出游戏：playing: null、封面 404、触发第二次首页缓存失效。
     h.advance(1_000);
     await ctrl.onMessage(pub2, JSON.stringify({ type: "presence", data: { active: false } }));
     await h.flush();
@@ -280,7 +269,6 @@ test("DO 休眠与过期保护：休眠心跳不误回菜单且重连复用同�
     assert.equal(duringHib?.startedAt, tStart);
     assert.equal(h.liveEvents.filter((e) => e.type === "quest-now").length, pushesBeforeHib);
 
-    // 头显重连重发同曲 session_start + resume：复用同 32 位 hex，内存封面恢复 200，不重复推、不误清缓存。
     const pub2 = h.addSocket("publisher");
     h.advance(250);
     await ctrl.onIngestConnect(pub2);
@@ -296,7 +284,6 @@ test("DO 休眠与过期保护：休眠心跳不误回菜单且重连复用同�
     assert.equal(h.liveEvents.filter((e) => e.type === "quest-now").length, pushesBeforeHib);
     assert.equal(h.invalidatedTags.length, 1);
 
-    // 休眠后若实际已回菜单，超过静默窗正确回落原游戏 URL。
     ctrl = h.makeController();
     h.advance(20_000);
     await ctrl.onMessage(pub2, JSON.stringify({ type: "presence", data: { active: true } }));
@@ -311,7 +298,6 @@ test("DO 休眠与过期保护：休眠心跳不误回菜单且重连复用同�
     assert.equal((await questMirror.get())?.playing?.details, null);
     assert.equal(await ctrl.getActiveCover(token), null);
 
-    // 断线宽限内仍可读封面，超宽限未等 alarm 立即返回 404。
     await ctrl.onMessage(pubMenu, sessionStartMsg("grace-cover", h.now(), { songName: "Grace", cover: COVER_B }));
     await h.flush();
     const graceToken = parseBeatSaberCoverToken((await questMirror.get())?.playing?.largeImageUrl ?? "");
@@ -325,7 +311,6 @@ test("DO 休眠与过期保护：休眠心跳不误回菜单且重连复用同�
     await h.flush();
     assert.equal((await questMirror.get())?.playing, null);
 
-    // 静默超窗未等 alarm 立即返回 404。
     const pubSilent = h.addSocket("publisher");
     await ctrl.onIngestConnect(pubSilent);
     await ctrl.onMessage(pubSilent, sessionStartMsg("silent-cover", h.now(), { songName: "Silent", cover: COVER_A }));

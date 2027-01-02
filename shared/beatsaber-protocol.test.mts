@@ -35,7 +35,6 @@ function makeFrames(count: number, t0 = 1.0): Float32Array {
   return out;
 }
 
-// 合法 JPEG SOI 头 (0xFF 0xD8 0xFF 0xE0)
 const VALID_JPEG_COVER = `data:image/jpeg;base64,${Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10]).toString("base64")}`;
 
 function validSessionStart(overrides: Record<string, unknown> = {}) {
@@ -88,7 +87,6 @@ test("二进制位姿批编解码支持任意偏移并严格校验上行头与�
   assert.equal(decodePoseBatch(catchup)?.kind, BINARY_KIND_POSE_CATCHUP);
   assert.equal(parseIngestPoseBatch(catchup), null);
 
-  // 非法魔数、尾随垃圾字节、零帧、超帧数、NaN 均拒绝。
   const badMagic = encoded.slice();
   badMagic[0] ^= 0xff;
   assert.equal(parseIngestPoseBatch(badMagic), null);
@@ -191,7 +189,6 @@ test("cover 校验拒绝任意 URL、非 JPEG 与超过 96 KiB 的数据", () =>
   assert.equal(sanitizeCoverDataUrl(`data:image/png;base64,${Buffer.from([0x89, 0x50, 0x4e, 0x47]).toString("base64")}`), undefined);
   assert.equal(sanitizeCoverDataUrl(`data:image/jpeg;base64,${Buffer.from([0x00, 0x00, 0x00, 0x00]).toString("base64")}`), undefined);
 
-  // 精确测试 96 KiB 边界：<= 96 KiB 通过，> 96 KiB 丢弃。
   const prefix = "data:image/jpeg;base64,";
   const maxBytes = Buffer.alloc(96 * 1024, 0x41);
   maxBytes[0] = 0xff;
@@ -209,7 +206,6 @@ test("cover 校验拒绝任意 URL、非 JPEG 与超过 96 KiB 的数据", () =>
   assert.ok(overLimit.length > MAX_COVER_DATA_URL_BYTES);
   assert.equal(sanitizeCoverDataUrl(overLimit), undefined);
 
-  // 非法 cover 出现在 session_start 中不会泄露给观众。
   const payload = validSessionStart({ song: { ...validSessionStart().data.song, cover: overLimit } });
   const parsed = parseIngestControlMessage(JSON.stringify(payload));
   assert.equal(parsed.ok, true);
@@ -219,18 +215,15 @@ test("cover 校验拒绝任意 URL、非 JPEG 与超过 96 KiB 的数据", () =>
 });
 
 test("超限消息、本地路径、URL 与 HTTP 模式均被拒绝", () => {
-  // > 2 MiB UTF-8 session_start 拒绝。
   const huge = "a".repeat(MAX_SESSION_START_BYTES + 1);
   assert.equal(parseIngestControlMessage(huge).ok, false);
 
-  // 非 session_start 控制消息超过 256 KiB 拒绝。
   const bigNotes = JSON.stringify({
     type: "notes",
     data: { sessionId: "s1", seq: 1, sentAtMs: 1000, padding: "x".repeat(MAX_CONTROL_MESSAGE_BYTES) },
   });
   assert.equal(parseIngestControlMessage(bigNotes).ok, false);
 
-  // 本地路径与任意 URL 拒绝。
   const base = validSessionStart().data;
   for (const bad of [
     { ...base, version: 1 },
@@ -308,7 +301,6 @@ test("notes 支持切面、挥动方向、最高分与墙，viewer 仅接受合�
   assert.deepEqual(notesMsg.value.data.notes?.[0]?.cn, [0, 1, 0]);
   assert.deepEqual(notesMsg.value.data.walls, [{ wallID: 2, time: 4.5, energy: 0.7 }]);
 
-  // 非法 maxScore 拒绝。
   assert.equal(parseIngestControlMessage(JSON.stringify({
     type: "notes",
     data: {

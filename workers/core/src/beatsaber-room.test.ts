@@ -10,7 +10,7 @@ import {
   type RoomBroadcastMessage,
 } from "@shared/beatsaber-protocol";
 import { preparePlaystationReport } from "@shared/ingest/playstation";
-import { BEAT_SABER_COVER_URL, BEAT_SABER_SONG_COVER_PREFIX, questMirror, questNow } from "@shared/quest";
+import { BEAT_SABER_COVER_URL, BEAT_SABER_SONG_COVER_PREFIX, questMirror, questNow, parseBeatSaberCoverToken } from "@shared/quest";
 import { installTestStorage } from "@shared/testing/fake-storage";
 
 import {
@@ -22,7 +22,6 @@ import {
   rejectBeatSaberIngestRequest,
   rejectBeatSaberWatchRequest,
 } from "./beatsaber-lifecycle";
-import { parseBeatSaberCoverToken } from "./beatsaber-quest";
 import { commitPreparedPlaystationReport } from "./stores/playstation";
 import {
   VALID_JPEG_COVER,

@@ -75,7 +75,6 @@ test("完整对局：补分、墙撞、追帧、去重、同 session 重连续�
   const { room, json, binary } = createRoom();
   const t0 = 1_800_000_000_000;
 
-  // 开局。
   assert.equal(room.startSession(makeSession("s1"), 200, t0).resumed, false);
   assert.equal(json.length, 1);
   assert.equal(json[0].type, "session_start");
@@ -93,7 +92,6 @@ test("完整对局：补分、墙撞、追帧、去重、同 session 重连续�
     walls: [{ wallID: 7, time: 0.6, energy: 0.8 }],
   }, 150, t0 + 60), { ok: true });
 
-  // 重复 note seq 不再广播。
   assert.deepEqual(room.ingestNotes({
     sessionId: "s1",
     seq: 1,
@@ -116,7 +114,6 @@ test("完整对局：补分、墙撞、追帧、去重、同 session 重连续�
   }, 150, t0 + 210);
   assert.deepEqual(replayedOpen, { ok: true, duplicate: true });
 
-  // 随后补分 notePatch 正常生效并只应用一次。
   assert.deepEqual(room.ingestNotes({
     sessionId: "s1",
     seq: 3,
@@ -130,7 +127,6 @@ test("完整对局：补分、墙撞、追帧、去重、同 session 重连续�
     notePatches: [{ id: 10, sc: 115, post: 30, acc: 15, finalized: true }],
   }, 80, t0 + 420), { ok: true, duplicate: true });
 
-  // 新观众中途加入：拿到全量已结算 notes + walls + 二进制 kind=2 追帧。
   const snap = room.getSnapshot(t0 + 450);
   assert.equal(snap.status, "live");
   assert.equal(snap.notes.length, 1);
@@ -146,14 +142,12 @@ test("完整对局：补分、墙撞、追帧、去重、同 session 重连续�
   assert.equal(decodedCatchup.kind, BINARY_KIND_POSE_CATCHUP);
   assert.equal(decodedCatchup.frameCount, 4);
 
-  // 暂停/恢复幂等。
   assert.deepEqual(room.handleStateEvent({ sessionId: "s1", type: "pause", songTime: 0.8, atMs: t0 + 500 }, t0 + 500), { ok: true });
   assert.deepEqual(room.handleStateEvent({ sessionId: "s1", type: "pause", songTime: 0.8, atMs: t0 + 510 }, t0 + 510), { ok: true, duplicate: true });
   assert.equal(room.getSnapshot(t0 + 520).pausedAtSongTime, 0.8);
   assert.deepEqual(room.handleStateEvent({ sessionId: "s1", type: "resume", songTime: 0.8, atMs: t0 + 600 }, t0 + 600), { ok: true });
   assert.deepEqual(room.handleStateEvent({ sessionId: "s1", type: "resume", songTime: 0.8, atMs: t0 + 610 }, t0 + 610), { ok: true, duplicate: true });
 
-  // 结算：立即清空动作帧缓冲，且拒绝后续动作与重复结算。
   assert.deepEqual(
     room.handleStateEvent({ sessionId: "s1", type: "end", songTime: 120, atMs: t0 + 700, reason: "clear", finalScore: 987654 }, t0 + 700),
     { ok: true },
@@ -188,7 +182,6 @@ test("有限内存：位姿按时间与帧数双上限裁剪，序号去重窗�
   // seq=1 已滑出 8 格窗口，按高水位仍被视为重复并拒绝。
   assert.deepEqual(room.ingestBinaryPoseBatch(makePoseBuf(1, 0.5, 0.9, 5, t0 + 900), t0 + 900), { ok: true, duplicate: true });
 
-  // notes / walls 超上限安全截断不抛错。
   room.ingestNotes({
     sessionId: "bounded",
     seq: 1,
@@ -204,7 +197,6 @@ test("有限内存：位姿按时间与帧数双上限裁剪，序号去重窗�
   assert.equal(snap.notes.length, 3);
   assert.equal(snap.walls.length, 2);
 
-  // 断流收口：先广播 quit end，再归零回 idle。
   assert.equal(room.endAndReset(t0 + 2000, "quit"), true);
   assert.equal(json.at(-1)?.type, "state");
   const after = room.getSnapshot(t0 + 2000);

@@ -110,7 +110,6 @@ test("休眠回归：仅 binary 首达与新观众首达均引导单次重连恢
     await ctrl.onMessage(stubborn2, makePoseBatch(8, 10.15, 10.2, h.now()));
     assert.equal(stubborn2.closed, false);
 
-    // 头显已回菜单仅发 presence(true)：超过静默窗后自动清旧歌回菜单，不再重连。
     await ctrl.onMessage(stubborn2, JSON.stringify({ type: "presence", data: { active: true } }));
     assert.equal(stubborn2.closed, false);
     h.advance(REANNOUNCE_SETTLE_MS);
@@ -120,7 +119,6 @@ test("休眠回归：仅 binary 首达与新观众首达均引导单次重连恢
     assert.equal((await questMirror.get())?.playing?.details, null);
     assert.equal((await questMirror.get())?.playing?.state, null);
 
-    // 暂停休眠后先由多名新观众接入：只触发 1 次 1012，头显重发 session_start + pause 后观众拿到暂停态。
     await ctrl.onMessage(stubborn2, sessionStartMsg("viewer-wake", h.now()));
     await ctrl.onMessage(stubborn2, JSON.stringify({
       type: "state",
@@ -206,7 +204,6 @@ test("断线或休眠期间单曲结束：仅补发 state:end 且不回播旧动
     assert.equal(after?.details, null);
     assert.equal(after?.startedAt, t0);
 
-    // 未休眠场景断线期间单曲结束：重连后仅发 state:end 必须消解 graceUntil，不回播旧动作也不误清菜单态。
     await ctrl.onMessage(pub2, sessionStartMsg("ended-in-memory", h.now()));
     await ctrl.onMessage(pub2, makePoseBatch(2, 3.0, 3.05, h.now()));
     await ctrl.onClose(pub2, 1006);
@@ -314,7 +311,6 @@ test("StateHub 失败恢复：commitBeatSaberQuest 抛错，退场清零经受�
     assert.equal((await questMirror.get())?.playing, null);
     assert.equal(h.doStorage.alarmAt, null);
 
-    // 持续失败达上限后受限停止并删除闹钟。
     await ctrl.onMessage(pub, JSON.stringify({ type: "presence", data: { active: true } }));
     await h.flush();
     h.failNextQuestCommits(CLEAR_RETRY_MAX_ATTEMPTS + 2, "permanent failure");
@@ -332,7 +328,7 @@ test("StateHub 失败恢复：commitBeatSaberQuest 抛错，退场清零经受�
   }
 });
 
-test("M1 非阻塞：慢 StateHub RPC 不阻塞 presence/session_start 与实时姿态批，保序且不丢最后一条", async () => {
+test("慢 StateHub RPC 不阻塞 presence/session_start 与实时姿态批，保序且不丢最后一条", async () => {
   const h = createBeatSaberHarness();
   installTestStorage(h.stateStorage);
   try {
@@ -343,7 +339,6 @@ test("M1 非阻塞：慢 StateHub RPC 不阻塞 presence/session_start 与实时
     const pub = h.addSocket("publisher");
     await ctrl.onIngestConnect(pub);
 
-    // 阻塞首次 StateHub RPC，验证 presence(true)、session_start 与 5 个姿态批立即处理并广播，不队头阻塞。
     const releaseFirst = h.blockNextQuestCommit();
     await ctrl.onMessage(pub, JSON.stringify({ type: "presence", data: { active: true } }));
     h.advance(10);
@@ -355,7 +350,6 @@ test("M1 非阻塞：慢 StateHub RPC 不阻塞 presence/session_start 与实时
     assert.equal(viewer.sentBinary.length, 5);
     assert.equal(decodePoseBatch(viewer.sentBinary.at(-1)!)?.seq, 5);
 
-    // 慢 RPC 仍在途时连续切歌：跳过过期中间态，最后一条 slow-2 绝不丢失。
     h.advance(50);
     await ctrl.onMessage(pub, JSON.stringify({
       type: "state",
@@ -371,7 +365,6 @@ test("M1 非阻塞：慢 StateHub RPC 不阻塞 presence/session_start 与实时
     assert.equal(h.questCommits.length, 2);
     assert.equal(h.questCommits[1]?.presence.playing?.details, "Slow Song 2");
 
-    // 慢提交期间收到退出：立即返回并挂退场清理，待在途 RPC 完成后严格按序清零并删闹钟。
     h.advance(50);
     await ctrl.onMessage(pub, JSON.stringify({ type: "presence", data: { active: false } }));
     releaseSecond();
@@ -385,23 +378,20 @@ test("M1 非阻塞：慢 StateHub RPC 不阻塞 presence/session_start 与实时
   }
 });
 
-test("M4 与 L1：重连首条 notes 清 grace 并续闹钟；hydration 失败可恢复；新观众不重复收 viewers", async () => {
+test("重连首条 notes 清 grace 并续闹钟；hydration 失败可恢复；新观众不重复收 viewers", async () => {
   const h = createBeatSaberHarness();
   installTestStorage(h.stateStorage);
   try {
-    // L1: hydration 读失败时清失败 promise，允许后续调用正常恢复。
     const ctrl = h.makeController();
     h.doStorage.failNextGets(1, "sqlite read hiccup");
     const v1 = h.addSocket("viewer");
     await assert.rejects(ctrl.onWatchConnect(v1), /sqlite read hiccup/);
 
-    // 第二次接入正常完成 hydration；v1 只收 snapshot（含 viewers:1），不重复收 viewers。
     await ctrl.onWatchConnect(v1);
     assert.equal(v1.sentJson.length, 1);
     assert.equal((v1.sentJson[0] as RoomBroadcastMessage).type, "snapshot");
     assert.equal((v1.sentJson[0] as Extract<RoomBroadcastMessage, { type: "snapshot" }>).data.stats.viewers, 1);
 
-    // v2 接入：v2 只收 snapshot（viewers:2），不重复收 viewers；v1 收到 viewers:2。
     const v2 = h.addSocket("viewer");
     await ctrl.onWatchConnect(v2);
     assert.equal(v2.sentJson.length, 1);
@@ -409,11 +399,9 @@ test("M4 与 L1：重连首条 notes 清 grace 并续闹钟；hydration 失败�
     assert.equal((v2.sentJson[0] as Extract<RoomBroadcastMessage, { type: "snapshot" }>).data.stats.viewers, 2);
     assert.deepEqual((v1.sentJson.at(-1) as Extract<RoomBroadcastMessage, { type: "viewers" }>).data.viewers, 2);
 
-    // v2 断开：v1 收到 viewers:1。
     await ctrl.onClose(v2, 1000);
     assert.deepEqual((v1.sentJson.at(-1) as Extract<RoomBroadcastMessage, { type: "viewers" }>).data.viewers, 1);
 
-    // M4: 发布者断线挂 grace 后重连，首条合法消息是 notes，必须消解 grace、持久化并把闹钟改到 silence 窗口。
     const pub1 = h.addSocket("publisher");
     await ctrl.onIngestConnect(pub1);
     await ctrl.onMessage(pub1, JSON.stringify({ type: "presence", data: { active: true } }));
@@ -457,7 +445,6 @@ test("旧客户端仅 JSON ping 不能无限续在玩，真实 pause 搭配 20s 
   try {
     const ctrl = h.makeController();
 
-    // 旧 v2 客户端（无 presence）：开曲后仅每 20s 发 JSON ping，超 silence 窗必须断开并清零。
     const oldLive = h.addSocket("publisher");
     await ctrl.onIngestConnect(oldLive);
     await ctrl.onMessage(oldLive, sessionStartMsg("old-ping-live", h.now()));
@@ -474,7 +461,6 @@ test("旧客户端仅 JSON ping 不能无限续在玩，真实 pause 搭配 20s 
     assert.equal((await questMirror.get())?.playing, null);
     assert.equal(h.doStorage.alarmAt, null);
 
-    // 旧客户端卡在 pause 仅发 JSON ping 同样不能无限续在玩。
     const oldPaused = h.addSocket("publisher");
     await ctrl.onIngestConnect(oldPaused);
     await ctrl.onMessage(oldPaused, sessionStartMsg("old-ping-paused", h.now()));
@@ -492,7 +478,6 @@ test("旧客户端仅 JSON ping 不能无限续在玩，真实 pause 搭配 20s 
     assert.equal(oldPaused.closed, true);
     assert.equal((await questMirror.get())?.playing, null);
 
-    // 真实 pause 搭配 20s presence(true) 前台心跳：超过两倍 silence 窗仍稳态保活且不误清。
     const realPub = h.addSocket("publisher");
     await ctrl.onIngestConnect(realPub);
     const t0 = h.now();

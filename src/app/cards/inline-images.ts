@@ -3,7 +3,7 @@ import { playstationImage } from "@/lib/playstation-image";
 import { stripScripts } from "@/lib/strip-scripts";
 import type { SiteServices } from "@/server/site-context";
 import type { StatusResponse } from "@shared/types";
-import type { QuestNow } from "@shared/quest";
+import { BEAT_SABER_COVER_URL, parseBeatSaberCoverToken, type QuestNow } from "@shared/quest";
 
 const unescapeAttribute = (value: string) =>
   value.replaceAll("&quot;", '"').replaceAll("&#x27;", "'").replaceAll("&lt;", "<").replaceAll("&gt;", ">").replaceAll("&amp;", "&");
@@ -25,7 +25,7 @@ const discordExternalOrigin = (url: string) => {
 export async function inlineQuestCover(site: SiteServices, quest: StatusResponse<QuestNow>): Promise<StatusResponse<QuestNow>> {
   const playing = quest.ok ? quest.data.playing : null;
   if (!quest.ok || !playing?.largeImageUrl) return quest;
-  const origin = discordExternalOrigin(playing.largeImageUrl);
+  const origin = parseBeatSaberCoverToken(playing.largeImageUrl) ? BEAT_SABER_COVER_URL : discordExternalOrigin(playing.largeImageUrl);
   const cover = (await site.asset(playing.largeImageUrl)) ?? (origin ? await site.asset(origin) : null);
   return { ...quest, data: { ...quest.data, playing: { ...playing, largeImageUrl: cover } } };
 }

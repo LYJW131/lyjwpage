@@ -4,6 +4,14 @@ export const QUEST_STALE_MS = 5 * 60_000;
 export const BEAT_SABER_COVER_URL = "/quest/beat-saber.webp";
 export const BEAT_SABER_SONG_COVER_PREFIX = "/api/beatsaber/cover/";
 
+export const BEAT_SABER_COVER_TOKEN_RE = /^[0-9a-f]{32}$/;
+
+export function parseBeatSaberCoverToken(pathname: string): string | null {
+  if (!pathname.startsWith(BEAT_SABER_SONG_COVER_PREFIX)) return null;
+  const token = pathname.slice(BEAT_SABER_SONG_COVER_PREFIX.length);
+  return BEAT_SABER_COVER_TOKEN_RE.test(token) ? token : null;
+}
+
 export type QuestPlaying = {
   name: string;
   platform: "meta_quest";
