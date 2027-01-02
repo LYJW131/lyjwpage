@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { setTimeout as sleep } from "node:timers/promises";
 
 import { decodePoseBatch, type RoomBroadcastMessage } from "@shared/beatsaber-protocol";
 import { questMirror } from "@shared/quest";
@@ -326,6 +327,193 @@ test("StateHub 失败恢复：commitBeatSaberQuest 抛错，退场清零经受�
     }
     assert.equal(h.doStorage.alarmAt, null);
     assert.deepEqual([...h.doStorage.values.keys()], ["quest-lifecycle"]);
+  } finally {
+    installTestStorage(null);
+  }
+});
+
+test("M1 非阻塞：慢 StateHub RPC 不阻塞 presence/session_start 与实时姿态批，保序且不丢最后一条", async () => {
+  const h = createBeatSaberHarness();
+  installTestStorage(h.stateStorage);
+  try {
+    const ctrl = h.makeController();
+    const viewer = h.addSocket("viewer");
+    await ctrl.onWatchConnect(viewer);
+
+    const pub = h.addSocket("publisher");
+    await ctrl.onIngestConnect(pub);
+
+    // 阻塞首次 StateHub RPC，验证 presence(true)、session_start 与 5 个姿态批立即处理并广播，不队头阻塞。
+    const releaseFirst = h.blockNextQuestCommit();
+    await ctrl.onMessage(pub, JSON.stringify({ type: "presence", data: { active: true } }));
+    h.advance(10);
+    await ctrl.onMessage(pub, sessionStartMsg("slow-1", h.now(), { songName: "Slow Song 1" }));
+    for (let seq = 1; seq <= 5; seq++) {
+      h.advance(50);
+      await ctrl.onMessage(pub, makePoseBatch(seq, seq * 0.05, seq * 0.05 + 0.04, h.now()));
+    }
+    assert.equal(viewer.sentBinary.length, 5);
+    assert.equal(decodePoseBatch(viewer.sentBinary.at(-1)!)?.seq, 5);
+
+    // 慢 RPC 仍在途时连续切歌：跳过过期中间态，最后一条 slow-2 绝不丢失。
+    h.advance(50);
+    await ctrl.onMessage(pub, JSON.stringify({
+      type: "state",
+      data: { sessionId: "slow-1", type: "end", songTime: 1, atMs: h.now(), reason: "clear" },
+    }));
+    h.advance(50);
+    await ctrl.onMessage(pub, sessionStartMsg("slow-2", h.now(), { songName: "Slow Song 2" }));
+    assert.equal(h.questCommits.length, 1);
+
+    const releaseSecond = h.blockNextQuestCommit();
+    releaseFirst();
+    await sleep(10);
+    assert.equal(h.questCommits.length, 2);
+    assert.equal(h.questCommits[1]?.presence.playing?.details, "Slow Song 2");
+
+    // 慢提交期间收到退出：立即返回并挂退场清理，待在途 RPC 完成后严格按序清零并删闹钟。
+    h.advance(50);
+    await ctrl.onMessage(pub, JSON.stringify({ type: "presence", data: { active: false } }));
+    releaseSecond();
+    await h.flush();
+    assert.equal(h.questCommits.length, 3);
+    assert.equal(h.questCommits[2]?.presence.playing, null);
+    assert.equal((await questMirror.get())?.playing, null);
+    assert.equal(h.doStorage.alarmAt, null);
+  } finally {
+    installTestStorage(null);
+  }
+});
+
+test("M4 与 L1：重连首条 notes 清 grace 并续闹钟；hydration 失败可恢复；新观众不重复收 viewers", async () => {
+  const h = createBeatSaberHarness();
+  installTestStorage(h.stateStorage);
+  try {
+    // L1: hydration 读失败时清失败 promise，允许后续调用正常恢复。
+    const ctrl = h.makeController();
+    h.doStorage.failNextGets(1, "sqlite read hiccup");
+    const v1 = h.addSocket("viewer");
+    await assert.rejects(ctrl.onWatchConnect(v1), /sqlite read hiccup/);
+
+    // 第二次接入正常完成 hydration；v1 只收 snapshot（含 viewers:1），不重复收 viewers。
+    await ctrl.onWatchConnect(v1);
+    assert.equal(v1.sentJson.length, 1);
+    assert.equal((v1.sentJson[0] as RoomBroadcastMessage).type, "snapshot");
+    assert.equal((v1.sentJson[0] as Extract<RoomBroadcastMessage, { type: "snapshot" }>).data.stats.viewers, 1);
+
+    // v2 接入：v2 只收 snapshot（viewers:2），不重复收 viewers；v1 收到 viewers:2。
+    const v2 = h.addSocket("viewer");
+    await ctrl.onWatchConnect(v2);
+    assert.equal(v2.sentJson.length, 1);
+    assert.equal((v2.sentJson[0] as RoomBroadcastMessage).type, "snapshot");
+    assert.equal((v2.sentJson[0] as Extract<RoomBroadcastMessage, { type: "snapshot" }>).data.stats.viewers, 2);
+    assert.deepEqual((v1.sentJson.at(-1) as Extract<RoomBroadcastMessage, { type: "viewers" }>).data.viewers, 2);
+
+    // v2 断开：v1 收到 viewers:1。
+    await ctrl.onClose(v2, 1000);
+    assert.deepEqual((v1.sentJson.at(-1) as Extract<RoomBroadcastMessage, { type: "viewers" }>).data.viewers, 1);
+
+    // M4: 发布者断线挂 grace 后重连，首条合法消息是 notes，必须消解 grace、持久化并把闹钟改到 silence 窗口。
+    const pub1 = h.addSocket("publisher");
+    await ctrl.onIngestConnect(pub1);
+    await ctrl.onMessage(pub1, JSON.stringify({ type: "presence", data: { active: true } }));
+    await ctrl.onMessage(pub1, sessionStartMsg("notes-grace", h.now()));
+    await h.flush();
+
+    h.advance(1_000);
+    await ctrl.onClose(pub1, 1006);
+    assert.equal(h.doStorage.alarmAt, h.now() + RECONNECT_GRACE_MS);
+
+    const pub2 = h.addSocket("publisher");
+    h.advance(1_000);
+    await ctrl.onIngestConnect(pub2);
+    await ctrl.onMessage(pub2, JSON.stringify({
+      type: "notes",
+      data: {
+        sessionId: "notes-grace",
+        seq: 1,
+        sentAtMs: h.now(),
+        notes: [{ id: 1, t: 4.0, st: 4.0, et: 0, x: 1, y: 0, c: 0, d: 1, sc: 115, pre: 70, post: 30, acc: 15, spd: 18, td: 0, br: "", cp: [0, 1, 0], finalized: true }],
+      },
+    }));
+    await h.flush();
+    assert.equal(h.doStorage.alarmAt, h.now() + PUBLISHER_SILENCE_MS);
+    const saved = await h.doStorage.get<{ graceUntil: number | null }>("quest-lifecycle");
+    assert.equal(saved?.graceUntil, null);
+
+    h.advance(RECONNECT_GRACE_MS + 1_000);
+    await ctrl.onAlarm();
+    await h.flush();
+    assert.equal(ctrl.room.getStatus(), "live");
+    assert.equal((await questMirror.get())?.playing?.name, "Beat Saber");
+  } finally {
+    installTestStorage(null);
+  }
+});
+
+test("旧客户端仅 JSON ping 不能无限续在玩，真实 pause 搭配 20s presence 心跳正常保活", async () => {
+  const h = createBeatSaberHarness();
+  installTestStorage(h.stateStorage);
+  try {
+    const ctrl = h.makeController();
+
+    // 旧 v2 客户端（无 presence）：开曲后仅每 20s 发 JSON ping，超 silence 窗必须断开并清零。
+    const oldLive = h.addSocket("publisher");
+    await ctrl.onIngestConnect(oldLive);
+    await ctrl.onMessage(oldLive, sessionStartMsg("old-ping-live", h.now()));
+    await h.flush();
+    for (let i = 1; i <= 3; i++) {
+      h.advance(20_000);
+      await ctrl.onMessage(oldLive, JSON.stringify({ type: "ping", t: i }));
+      assert.equal((oldLive.sentJson.at(-1) as { type?: string }).type, "pong");
+    }
+    await ctrl.onAlarm();
+    await h.flush();
+    assert.equal(oldLive.closed, true);
+    assert.equal(oldLive.closeCode, 1001);
+    assert.equal((await questMirror.get())?.playing, null);
+    assert.equal(h.doStorage.alarmAt, null);
+
+    // 旧客户端卡在 pause 仅发 JSON ping 同样不能无限续在玩。
+    const oldPaused = h.addSocket("publisher");
+    await ctrl.onIngestConnect(oldPaused);
+    await ctrl.onMessage(oldPaused, sessionStartMsg("old-ping-paused", h.now()));
+    await ctrl.onMessage(oldPaused, JSON.stringify({
+      type: "state",
+      data: { sessionId: "old-ping-paused", type: "pause", songTime: 5, atMs: h.now() },
+    }));
+    await h.flush();
+    for (let i = 1; i <= 3; i++) {
+      h.advance(20_000);
+      await ctrl.onMessage(oldPaused, JSON.stringify({ type: "ping", t: 100 + i }));
+    }
+    await ctrl.onAlarm();
+    await h.flush();
+    assert.equal(oldPaused.closed, true);
+    assert.equal((await questMirror.get())?.playing, null);
+
+    // 真实 pause 搭配 20s presence(true) 前台心跳：超过两倍 silence 窗仍稳态保活且不误清。
+    const realPub = h.addSocket("publisher");
+    await ctrl.onIngestConnect(realPub);
+    const t0 = h.now();
+    await ctrl.onMessage(realPub, JSON.stringify({ type: "presence", data: { active: true } }));
+    await ctrl.onMessage(realPub, sessionStartMsg("real-paused", h.now()));
+    await ctrl.onMessage(realPub, JSON.stringify({
+      type: "state",
+      data: { sessionId: "real-paused", type: "pause", songTime: 12, atMs: h.now() },
+    }));
+    await h.flush();
+
+    for (let i = 0; i < 6; i++) {
+      h.advance(20_000);
+      await ctrl.onMessage(realPub, JSON.stringify({ type: "presence", data: { active: true } }));
+      await ctrl.onAlarm();
+      await h.flush();
+    }
+    assert.equal(realPub.closed, false);
+    assert.equal(ctrl.room.getStatus(), "paused");
+    assert.equal((await questMirror.get())?.playing?.details, "Yoru ni Kakeru");
+    assert.equal((await questMirror.get())?.playing?.startedAt, t0);
   } finally {
     installTestStorage(null);
   }

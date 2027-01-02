@@ -155,9 +155,10 @@ export class BeatSaberSocketHub {
     }
   }
 
-  broadcastViewers(now: number, excluding?: RoomSocket): void {
-    const viewers = this.viewerCount(excluding);
-    this.broadcastJson({ type: "viewers", data: { viewers, serverNowMs: now } }, excluding);
+  broadcastViewers(now: number, opts?: { leaving?: RoomSocket; skipRecipient?: RoomSocket }): void {
+    const viewers = this.viewerCount(opts?.leaving);
+    const excludeRecipient = opts?.skipRecipient ?? opts?.leaving;
+    this.broadcastJson({ type: "viewers", data: { viewers, serverNowMs: now } }, excludeRecipient);
   }
 
   private viewerSockets(excluding?: RoomSocket): RoomSocket[] {

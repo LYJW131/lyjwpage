@@ -67,8 +67,19 @@ export class FakeDoStorage implements LifecycleStorage {
   readonly values = new Map<string, unknown>();
   alarmAt: number | null = null;
   alarmWrites = 0;
+  private failGetsRemaining = 0;
+  private failGetMessage = "transient storage read error";
+
+  failNextGets(count: number, message = "transient storage read error"): void {
+    this.failGetsRemaining = count;
+    this.failGetMessage = message;
+  }
 
   async get<T>(key: string): Promise<T | undefined> {
+    if (this.failGetsRemaining > 0) {
+      this.failGetsRemaining -= 1;
+      throw new Error(this.failGetMessage);
+    }
     const val = this.values.get(key);
     return val === undefined ? undefined : (structuredClone(val) as T);
   }
@@ -148,6 +159,7 @@ export function createBeatSaberHarness(initialNow = 1_800_000_000_000) {
   let idSeq = 0;
   let failCommitsRemaining = 0;
   let failErrorMessage = "StateHub overloaded";
+  const commitGates: Array<() => Promise<void>> = [];
   const doStorage = new FakeDoStorage();
   const stateStorage = new FakeStorage();
   const sockets: FakeRoomSocket[] = [];
@@ -182,6 +194,8 @@ export function createBeatSaberHarness(initialNow = 1_800_000_000_000) {
 
   async function commitQuest(command: PreparedQuestReport): Promise<void> {
     questCommits.push(structuredClone(command));
+    const gate = commitGates.shift();
+    if (gate) await gate();
     if (failCommitsRemaining > 0) {
       failCommitsRemaining -= 1;
       throw new Error(failErrorMessage);
@@ -225,6 +239,13 @@ export function createBeatSaberHarness(initialNow = 1_800_000_000_000) {
     failErrorMessage = message;
   }
 
+  function blockNextQuestCommit(): () => void {
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => { release = resolve; });
+    commitGates.push(() => gate);
+    return release;
+  }
+
   return {
     env,
     doStorage,
@@ -237,6 +258,7 @@ export function createBeatSaberHarness(initialNow = 1_800_000_000_000) {
     flush,
     runInScope,
     failNextQuestCommits,
+    blockNextQuestCommit,
     now: () => clock,
     advance: (ms: number) => { clock += ms; },
   };

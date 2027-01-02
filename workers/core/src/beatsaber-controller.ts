@@ -65,6 +65,7 @@ export class BeatSaberRoomController {
     this.questSync = new BeatSaberQuestSync({
       lifecycle: () => this.lifecycle,
       persistLifecycle: () => this.persistLifecycle(),
+      syncAlarm: () => this.syncAlarm(this.now()),
       commitQuest: opts.commitQuest,
       waitUntil: (promise) => opts.runtime.waitUntil(promise),
       clearRetryBaseMs: this.config.clearRetryBaseMs,
@@ -103,11 +104,15 @@ export class BeatSaberRoomController {
 
   private ensureHydrated(): Promise<void> {
     if (!this.hydration) {
-      this.hydration = (async () => {
+      const promise = (async () => {
         this.lifecycle = parseLifecycle(await this.storage.get(LIFECYCLE_STORAGE_KEY));
         await this.alarms.hydrate();
         this.sockets.hydrateFromSockets(this.lifecycle.lastObservedAt);
-      })();
+      })().catch((error) => {
+        if (this.hydration === promise) this.hydration = null;
+        throw error;
+      });
+      this.hydration = promise;
     }
     return this.hydration;
   }
@@ -147,7 +152,8 @@ export class BeatSaberRoomController {
         }
       }
     }
-    this.sockets.broadcastViewers(now);
+    // 新观众刚拿到含最新人数的 snapshot，只需向其余已连观众广播 viewers。
+    this.sockets.broadcastViewers(now, { skipRecipient: ws });
 
     // DO 休眠丢失内存会话后新观众接入：至多引导在线发布端重连一次以重发 session_start + pause/resume。
     if (!this.room.getSession() && this.lifecycle.liveSessionId !== null && this.lifecycle.reannounceAttempts === 0) {
@@ -170,7 +176,6 @@ export class BeatSaberRoomController {
     }
 
     if (!this.sockets.isCurrentPublisher(mark)) return;
-    this.sockets.recordPublisherSeen(now);
 
     if (typeof message !== "string") {
       await this.handlePublisherBinary(ws, mark, toUint8Array(message), now);
@@ -185,7 +190,7 @@ export class BeatSaberRoomController {
 
     switch (parsed.value.type) {
       case "ping":
-        this.sockets.maybePersistPublisherMark(ws, mark, now, mark.active);
+        // 仅回传输保活 pong，不刷新活跃时刻，避免无 presence/帧的旧客户端靠 JSON ping 无限续在玩。
         sendJson(ws, { type: "pong", data: { t: parsed.value.t, serverNowMs: now } } satisfies RoomBroadcastMessage);
         return;
       case "presence":
@@ -209,7 +214,7 @@ export class BeatSaberRoomController {
     const mark = readAttachment(ws);
     const now = this.now();
     if (!mark || mark.role === "viewer") {
-      this.sockets.broadcastViewers(now, ws);
+      this.sockets.broadcastViewers(now, { leaving: ws });
       return;
     }
     await this.handlePublisherDrop(ws, mark, now);
@@ -220,7 +225,7 @@ export class BeatSaberRoomController {
     const mark = readAttachment(ws);
     const now = this.now();
     if (!mark || mark.role === "viewer") {
-      this.sockets.broadcastViewers(now, ws);
+      this.sockets.broadcastViewers(now, { leaving: ws });
       return;
     }
     await this.handlePublisherDrop(ws, mark, now);
@@ -231,7 +236,7 @@ export class BeatSaberRoomController {
     this.alarms.clearCached();
     const now = this.now();
 
-    if (this.lifecycle.pendingClear !== null && now >= this.lifecycle.pendingClear.nextRetryAt) {
+    if (this.lifecycle.pendingClear !== null) {
       await this.questSync.retryPendingClear(now);
     }
 
@@ -239,6 +244,7 @@ export class BeatSaberRoomController {
       this.activeCover = null;
       this.room.endAndReset(now, "quit");
       await this.questSync.commitClear(now);
+      await this.questSync.drain();
       await this.syncAlarm(now);
       return;
     }
@@ -250,6 +256,7 @@ export class BeatSaberRoomController {
         this.sockets.closeActivePublishers(1001, "Publisher silent");
         this.room.endAndReset(now, "quit");
         await this.questSync.commitClear(now);
+        await this.questSync.drain();
         await this.syncAlarm(now);
         return;
       }
@@ -259,8 +266,12 @@ export class BeatSaberRoomController {
       if (!this.room.getSession() && this.lifecycle.liveSessionId !== null) {
         this.activeCover = null;
         this.clearEvictedLevelMeta();
-        if (this.lifecycle.active) await this.questSync.commitPlaying(null, null, now, BEAT_SABER_COVER_URL);
-        else await this.persistLifecycle();
+        if (this.lifecycle.active) {
+          await this.questSync.commitPlaying(null, null, now, BEAT_SABER_COVER_URL);
+          await this.questSync.drain();
+        } else {
+          await this.persistLifecycle();
+        }
       } else {
         this.lifecycle.reannounceDeadline = null;
         await this.persistLifecycle();
@@ -274,6 +285,29 @@ export class BeatSaberRoomController {
     }
 
     await this.syncAlarm(now);
+  }
+
+  private async onActiveStreamIngest(ws: RoomSocket, mark: PublisherAttachment, now: number, duplicate: boolean): Promise<void> {
+    this.sockets.recordPublisherSeen(now);
+    this.sockets.maybePersistPublisherMark(ws, mark, now, true);
+    const hadGrace = this.lifecycle.graceUntil !== null;
+    const hadPendingClear = this.lifecycle.pendingClear !== null;
+    const becameActive = !this.lifecycle.active;
+    if (becameActive || hadGrace || hadPendingClear) {
+      this.lifecycle.active = true;
+      if (this.lifecycle.appStartedAt === null) this.lifecycle.appStartedAt = now;
+      this.lifecycle.graceUntil = null;
+      this.lifecycle.pendingClear = null;
+      const { details, state, largeImageUrl } = this.currentSongQuestState();
+      await this.questSync.commitPlaying(details, state, now, largeImageUrl, "heartbeat");
+      await this.syncAlarm(now);
+      return;
+    }
+    if (!duplicate && now - this.lifecycle.lastCommittedAt >= this.config.questFrameHeartbeatMs) {
+      const { details, state, largeImageUrl } = this.currentSongQuestState();
+      this.questSync.scheduleFrameHeartbeat(details, state, now, largeImageUrl);
+    }
+    await this.ensureAlarmIfUnset(now);
   }
 
   private async handlePublisherBinary(ws: RoomSocket, mark: PublisherAttachment, raw: Uint8Array, now: number): Promise<void> {
@@ -292,26 +326,11 @@ export class BeatSaberRoomController {
       return;
     }
 
-    this.sockets.maybePersistPublisherMark(ws, mark, now, true);
-    if (!result.duplicate) {
-      const hadGrace = this.lifecycle.graceUntil !== null;
-      const hadPendingClear = this.lifecycle.pendingClear !== null;
-      if (!this.lifecycle.active || hadGrace || hadPendingClear) {
-        this.lifecycle.active = true;
-        if (this.lifecycle.appStartedAt === null) this.lifecycle.appStartedAt = now;
-        this.lifecycle.graceUntil = null;
-        this.lifecycle.pendingClear = null;
-        await this.persistLifecycle();
-      }
-      if (hadGrace || hadPendingClear || now - this.lifecycle.lastCommittedAt >= this.config.questFrameHeartbeatMs) {
-        const { details, state, largeImageUrl } = this.currentSongQuestState();
-        this.questSync.scheduleFrameHeartbeat(details, state, now, largeImageUrl);
-      }
-      await this.ensureAlarmIfUnset(now);
-    }
+    await this.onActiveStreamIngest(ws, mark, now, result.duplicate === true);
   }
 
   private async handlePresence(ws: RoomSocket, mark: PublisherAttachment, active: boolean, now: number): Promise<void> {
+    this.sockets.recordPublisherSeen(now);
     this.sockets.persistPublisherMark(ws, mark, now, active);
 
     if (!active) {
@@ -387,6 +406,7 @@ export class BeatSaberRoomController {
     wireBytes: number,
     now: number,
   ): Promise<void> {
+    this.sockets.recordPublisherSeen(now);
     this.sockets.persistPublisherMark(ws, mark, now, true);
     const result = this.room.startSession(session, wireBytes, now);
     if (result.ignored) return;
@@ -462,12 +482,7 @@ export class BeatSaberRoomController {
       return;
     }
 
-    this.sockets.maybePersistPublisherMark(ws, mark, now, true);
-    if (!result.duplicate && now - this.lifecycle.lastCommittedAt >= this.config.questFrameHeartbeatMs) {
-      const { details, state, largeImageUrl } = this.currentSongQuestState();
-      this.questSync.scheduleFrameHeartbeat(details, state, now, largeImageUrl);
-    }
-    await this.ensureAlarmIfUnset(now);
+    await this.onActiveStreamIngest(ws, mark, now, result.duplicate === true);
   }
 
   private async handleState(
@@ -476,11 +491,11 @@ export class BeatSaberRoomController {
     event: Parameters<BeatSaberRoomState["handleStateEvent"]>[0],
     now: number,
   ): Promise<void> {
-    this.sockets.persistPublisherMark(ws, mark, now, true);
-
     if (!this.room.getSession()) {
       if (event.type === "end" && this.lifecycle.liveSessionId === event.sessionId) {
         // 断线或休眠期间单曲已结束：只向在线观众补发 state:end，绝不回播旧动作。
+        this.sockets.recordPublisherSeen(now);
+        this.sockets.persistPublisherMark(ws, mark, now, true);
         this.activeCover = null;
         this.sockets.broadcastJson({
           type: "state",
@@ -508,6 +523,9 @@ export class BeatSaberRoomController {
       sendJson(ws, { type: "error", error: result.error });
       return;
     }
+
+    this.sockets.recordPublisherSeen(now);
+    this.sockets.persistPublisherMark(ws, mark, now, true);
 
     const hadGrace = this.lifecycle.graceUntil !== null;
     this.lifecycle.graceUntil = null;
