@@ -1,6 +1,9 @@
 import { BEATSABER_INGEST_INTERNAL_PATH, BEATSABER_LIVE_PATH } from "@shared/beatsaber-protocol";
 import { isAllowedOrigin, type OriginEnv } from "@shared/http-origins";
 import { object } from "@shared/json";
+import { BEAT_SABER_COVER_URL } from "@shared/quest";
+
+import { parseBeatSaberCoverToken } from "./beatsaber-quest";
 
 export const BEATSABER_ROOM_ID = "global-apac";
 export const RECONNECT_GRACE_MS = 12_000;
@@ -104,6 +107,7 @@ export interface QuestLifecycleMeta {
   graceUntil: number | null;
   lastDetails: string | null;
   lastState: string | null;
+  lastLargeImageUrl: string | null;
   endedAt: number | null;
   liveSessionId: string | null;
   livePaused: boolean;
@@ -145,6 +149,7 @@ export function defaultLifecycle(): QuestLifecycleMeta {
     graceUntil: null,
     lastDetails: null,
     lastState: null,
+    lastLargeImageUrl: null,
     endedAt: null,
     liveSessionId: null,
     livePaused: false,
@@ -166,6 +171,12 @@ function parsePendingClear(raw: unknown): PendingQuestClear | null {
   return { observedAt: row.observedAt, attempts: row.attempts, nextRetryAt: row.nextRetryAt };
 }
 
+function parsePersistedLargeImageUrl(raw: unknown): string | null {
+  if (typeof raw !== "string" || !raw) return null;
+  if (raw === BEAT_SABER_COVER_URL || parseBeatSaberCoverToken(raw) !== null) return raw;
+  return null;
+}
+
 export function parseLifecycle(raw: unknown): QuestLifecycleMeta {
   const row = object(raw);
   if (!row) return defaultLifecycle();
@@ -180,6 +191,7 @@ export function parseLifecycle(raw: unknown): QuestLifecycleMeta {
     graceUntil: num(row.graceUntil),
     lastDetails: str(row.lastDetails),
     lastState: str(row.lastState),
+    lastLargeImageUrl: parsePersistedLargeImageUrl(row.lastLargeImageUrl),
     endedAt: num(row.endedAt),
     liveSessionId: str(row.liveSessionId),
     livePaused: row.livePaused === true,

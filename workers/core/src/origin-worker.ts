@@ -14,8 +14,10 @@ import {
   type SocketSample,
 } from "./live-census";
 import { rejectBeatSaberWatchRequest } from "./beatsaber-lifecycle";
+import { serveBeatSaberCoverRequest } from "./beatsaber-quest";
 import { beatSaberRoom, liveRoom } from "./live-platform";
 import { BEATSABER_LIVE_PATH } from "@shared/beatsaber-protocol";
+import { BEAT_SABER_SONG_COVER_PREFIX } from "@shared/quest";
 import { getCorsHeaders, isAllowedOrigin, isForeignOrigin, jsonResponse } from "@shared/http-origins";
 import { isPublicApiPath, pathForEventType } from "./public-api";
 import { executePublicRequest } from "./public-execution";
@@ -247,6 +249,12 @@ const worker = {
       const rejected = rejectBeatSaberWatchRequest(request, env);
       if (rejected) return rejected;
       return beatSaberRoom(env).fetch(new Request("https://beatsaber/watch", { headers: { Upgrade: "websocket" } }));
+    }
+
+    if (url.pathname.startsWith(BEAT_SABER_SONG_COVER_PREFIX)) {
+      return serveBeatSaberCoverRequest(request, env, (token) =>
+        beatSaberRoom(env).fetch(new Request(`https://beatsaber/cover/${token}`)),
+      );
     }
 
     const cors = getCorsHeaders(request, env);

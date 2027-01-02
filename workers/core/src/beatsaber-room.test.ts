@@ -10,7 +10,7 @@ import {
   type RoomBroadcastMessage,
 } from "@shared/beatsaber-protocol";
 import { preparePlaystationReport } from "@shared/ingest/playstation";
-import { questMirror, questNow } from "@shared/quest";
+import { BEAT_SABER_COVER_URL, BEAT_SABER_SONG_COVER_PREFIX, questMirror, questNow } from "@shared/quest";
 import { installTestStorage } from "@shared/testing/fake-storage";
 
 import {
@@ -22,7 +22,7 @@ import {
   rejectBeatSaberIngestRequest,
   rejectBeatSaberWatchRequest,
 } from "./beatsaber-lifecycle";
-import { BEAT_SABER_COVER_URL } from "./beatsaber-quest";
+import { parseBeatSaberCoverToken } from "./beatsaber-quest";
 import { commitPreparedPlaystationReport } from "./stores/playstation";
 import {
   VALID_JPEG_COVER,
@@ -120,7 +120,11 @@ test("完整端到端行为：菜单、心跳静默、不每帧写状态、保�
     assert.equal(playingSong?.startedAt, tStart);
     assert.equal(playingSong?.details, "Yoru ni Kakeru");
     assert.equal(playingSong?.state, "ExpertPlus");
-    assert.equal(playingSong?.largeImageUrl, BEAT_SABER_COVER_URL);
+    assert.ok(playingSong?.largeImageUrl?.startsWith(BEAT_SABER_SONG_COVER_PREFIX));
+    const songCoverToken = parseBeatSaberCoverToken(playingSong?.largeImageUrl ?? "");
+    assert.ok(songCoverToken);
+    assert.equal(playingSong?.largeImageUrl?.startsWith("data:"), false);
+    assert.deepEqual(await ctrl.getActiveCover(songCoverToken), new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10]));
 
     const commitsBeforeFrames = h.questCommits.length;
     const alarmWritesBeforeFrames = h.doStorage.alarmWrites;
@@ -191,7 +195,9 @@ test("完整端到端行为：菜单、心跳静默、不每帧写状态、保�
     assert.equal(backToMenu?.name, "Beat Saber");
     assert.equal(backToMenu?.details, null);
     assert.equal(backToMenu?.state, null);
+    assert.equal(backToMenu?.largeImageUrl, BEAT_SABER_COVER_URL);
     assert.equal(backToMenu?.startedAt, tStart);
+    assert.equal(await ctrl.getActiveCover(songCoverToken), null);
 
     h.advance(ENDED_SESSION_LINGER_MS);
     await ctrl.onAlarm();

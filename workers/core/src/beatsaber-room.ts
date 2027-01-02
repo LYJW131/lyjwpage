@@ -2,7 +2,7 @@ import { DurableObject } from "cloudflare:workers";
 
 import { BeatSaberRoomController } from "./beatsaber-controller";
 import { BEATSABER_ROOM_ID, type SocketTag } from "./beatsaber-lifecycle";
-import { commitBeatSaberQuest } from "./beatsaber-quest";
+import { commitBeatSaberQuest, serveRoomCoverRequest } from "./beatsaber-quest";
 import type { Env } from "./runtime";
 
 export class BeatSaberRoom extends DurableObject<Env> {
@@ -30,10 +30,15 @@ export class BeatSaberRoom extends DurableObject<Env> {
   }
 
   async fetch(request: Request): Promise<Response> {
+    const url = new URL(request.url);
+    if (url.pathname.startsWith("/cover/")) {
+      return serveRoomCoverRequest(request, (token) => this.controller.getActiveCover(token));
+    }
+
     if (request.headers.get("Upgrade")?.trim().toLowerCase() !== "websocket") {
       return new Response("Expected WebSocket upgrade", { status: 426 });
     }
-    const pathname = new URL(request.url).pathname;
+    const pathname = url.pathname;
     if (pathname !== "/ingest" && pathname !== "/watch") {
       return new Response("Not found", { status: 404 });
     }

@@ -1,7 +1,8 @@
 import type { RoomBroadcastMessage } from "@shared/beatsaber-protocol";
 import { BeatSaberRoomState } from "@shared/beatsaber-room-state";
-import { parseIngestControlMessage, parseViewerControlMessage } from "@shared/beatsaber-validate";
+import { decodeCoverJpegBytes, parseIngestControlMessage, parseViewerControlMessage } from "@shared/beatsaber-validate";
 import type { PreparedQuestReport } from "@shared/ingest/quest";
+import { BEAT_SABER_COVER_URL } from "@shared/quest";
 
 import {
   BEATSABER_ROOM_ID,
@@ -23,8 +24,15 @@ import {
   type RoomRuntime,
   type RoomSocket,
 } from "./beatsaber-lifecycle";
+import { beatSaberCoverToken, beatSaberSongCoverPath } from "./beatsaber-quest";
 import { BeatSaberQuestSync } from "./beatsaber-quest-sync";
 import { BeatSaberSocketHub } from "./beatsaber-sockets";
+
+interface ActiveSongCover {
+  sessionId: string;
+  token: string;
+  bytes: Uint8Array<ArrayBuffer>;
+}
 
 export interface BeatSaberControllerOptions extends BeatSaberTimingOptions {
   roomId?: string;
@@ -45,6 +53,7 @@ export class BeatSaberRoomController {
   readonly room: BeatSaberRoomState;
   private lifecycle: QuestLifecycleMeta = defaultLifecycle();
   private hydration: Promise<void> | null = null;
+  private activeCover: ActiveSongCover | null = null;
 
   constructor(opts: BeatSaberControllerOptions) {
     this.storage = opts.storage;
@@ -71,6 +80,25 @@ export class BeatSaberRoomController {
 
   canAcceptViewer(): boolean {
     return this.sockets.canAcceptViewer();
+  }
+
+  async getActiveCover(token: string): Promise<Uint8Array<ArrayBuffer> | null> {
+    await this.ensureHydrated();
+    const cover = this.activeCover;
+    if (!cover || cover.token !== token) return null;
+    const session = this.room.getSession();
+    const status = this.room.getStatus();
+    if (!session || session.sessionId !== cover.sessionId || (status !== "live" && status !== "paused")) {
+      return null;
+    }
+    const now = this.now();
+    if (!this.lifecycle.active) return null;
+    if (this.lifecycle.graceUntil !== null) {
+      if (now >= this.lifecycle.graceUntil) return null;
+    } else if (!this.sockets.findActivePublisher() || now - this.sockets.getLastPublisherSeenAt() >= this.config.publisherSilenceMs) {
+      return null;
+    }
+    return cover.bytes;
   }
 
   private ensureHydrated(): Promise<void> {
@@ -208,6 +236,7 @@ export class BeatSaberRoomController {
     }
 
     if (this.lifecycle.graceUntil !== null && now >= this.lifecycle.graceUntil) {
+      this.activeCover = null;
       this.room.endAndReset(now, "quit");
       await this.questSync.commitClear(now);
       await this.syncAlarm(now);
@@ -217,6 +246,7 @@ export class BeatSaberRoomController {
     if (this.lifecycle.active && this.lifecycle.graceUntil === null) {
       const silent = now - this.sockets.getLastPublisherSeenAt() >= this.config.publisherSilenceMs;
       if (!this.sockets.findActivePublisher() || silent) {
+        this.activeCover = null;
         this.sockets.closeActivePublishers(1001, "Publisher silent");
         this.room.endAndReset(now, "quit");
         await this.questSync.commitClear(now);
@@ -227,8 +257,9 @@ export class BeatSaberRoomController {
 
     if (this.lifecycle.reannounceDeadline !== null && now >= this.lifecycle.reannounceDeadline) {
       if (!this.room.getSession() && this.lifecycle.liveSessionId !== null) {
+        this.activeCover = null;
         this.clearEvictedLevelMeta();
-        if (this.lifecycle.active) await this.questSync.commitPlaying(null, null, now);
+        if (this.lifecycle.active) await this.questSync.commitPlaying(null, null, now, BEAT_SABER_COVER_URL);
         else await this.persistLifecycle();
       } else {
         this.lifecycle.reannounceDeadline = null;
@@ -273,8 +304,8 @@ export class BeatSaberRoomController {
         await this.persistLifecycle();
       }
       if (hadGrace || hadPendingClear || now - this.lifecycle.lastCommittedAt >= this.config.questFrameHeartbeatMs) {
-        const { details, state } = this.currentSongQuestDetails();
-        this.questSync.scheduleFrameHeartbeat(details, state, now);
+        const { details, state, largeImageUrl } = this.currentSongQuestState();
+        this.questSync.scheduleFrameHeartbeat(details, state, now, largeImageUrl);
       }
       await this.ensureAlarmIfUnset(now);
     }
@@ -284,6 +315,7 @@ export class BeatSaberRoomController {
     this.sockets.persistPublisherMark(ws, mark, now, active);
 
     if (!active) {
+      this.activeCover = null;
       this.room.endAndReset(now, "quit");
       if (this.lifecycle.active || this.lifecycle.graceUntil !== null || this.lifecycle.liveSessionId !== null) {
         await this.questSync.commitClear(now);
@@ -307,18 +339,19 @@ export class BeatSaberRoomController {
     if (this.lifecycle.appStartedAt === null) this.lifecycle.appStartedAt = now;
     this.lifecycle.pendingClear = null;
 
-    // 休眠丢失内存会话期间收到前台心跳：保住原歌名并至多引导重连一次；重连后仍无 session_start 则在静默窗后回落菜单。
+    // 休眠丢失内存会话期间收到前台心跳：保住原歌名与封面路径并至多引导重连一次；重连后仍无 session_start 则在静默窗后回落菜单。
     if (!this.room.getSession() && this.lifecycle.liveSessionId !== null) {
+      const preservedCover = this.lifecycle.lastLargeImageUrl ?? BEAT_SABER_COVER_URL;
       const due = !wasActive || hadGrace || hadPendingClear || now - this.lifecycle.lastCommittedAt >= this.config.questHeartbeatMinMs;
       if (this.lifecycle.reannounceAttempts === 0) {
-        if (due) await this.questSync.commitPlaying(this.lifecycle.lastDetails, this.lifecycle.lastState, now);
+        if (due) await this.questSync.commitPlaying(this.lifecycle.lastDetails, this.lifecycle.lastState, now, preservedCover);
         await this.promptSessionReannounce(ws, mark, now, false);
         return;
       }
       this.lifecycle.graceUntil = null;
       if (this.lifecycle.reannounceDeadline === null) {
         this.lifecycle.reannounceDeadline = now + this.config.reannounceSettleMs;
-        if (due) await this.questSync.commitPlaying(this.lifecycle.lastDetails, this.lifecycle.lastState, now);
+        if (due) await this.questSync.commitPlaying(this.lifecycle.lastDetails, this.lifecycle.lastState, now, preservedCover);
         else await this.persistLifecycle();
         await this.syncAlarm(now);
         return;
@@ -333,10 +366,13 @@ export class BeatSaberRoomController {
       this.lifecycle.graceUntil = null;
     }
 
-    const { details, state } = this.currentSongQuestDetails();
-    const stateChanged = details !== this.lifecycle.lastDetails || state !== this.lifecycle.lastState;
+    const { details, state, largeImageUrl } = this.currentSongQuestState();
+    const stateChanged =
+      details !== this.lifecycle.lastDetails ||
+      state !== this.lifecycle.lastState ||
+      largeImageUrl !== this.lifecycle.lastLargeImageUrl;
     if (!wasActive || hadGrace || hadPendingClear || stateChanged || now - this.lifecycle.lastCommittedAt >= this.config.questHeartbeatMinMs) {
-      await this.questSync.commitPlaying(details, state, now);
+      await this.questSync.commitPlaying(details, state, now, largeImageUrl);
     } else {
       await this.persistLifecycle();
     }
@@ -354,6 +390,7 @@ export class BeatSaberRoomController {
     this.sockets.persistPublisherMark(ws, mark, now, true);
     const result = this.room.startSession(session, wireBytes, now);
     if (result.ignored) return;
+    if (!result.resumed) this.activeCover = null;
 
     const wasActive = this.lifecycle.active;
     const hadGrace = this.lifecycle.graceUntil !== null;
@@ -368,11 +405,35 @@ export class BeatSaberRoomController {
     this.lifecycle.reannounceDeadline = null;
     this.lifecycle.pendingClear = null;
 
+    let largeImageUrl = BEAT_SABER_COVER_URL;
+    if (result.resumed && this.activeCover?.sessionId === session.sessionId) {
+      largeImageUrl = beatSaberSongCoverPath(this.activeCover.token);
+    } else if (session.song.cover) {
+      const bytes = decodeCoverJpegBytes(session.song.cover);
+      if (bytes) {
+        const token = await beatSaberCoverToken(session.sessionId, bytes);
+        const current = this.room.getSession();
+        const status = this.room.getStatus();
+        if (!current || current.sessionId !== session.sessionId || (status !== "live" && status !== "paused")) {
+          return;
+        }
+        this.activeCover = { sessionId: session.sessionId, token, bytes };
+        largeImageUrl = beatSaberSongCoverPath(token);
+      } else {
+        this.activeCover = null;
+      }
+    } else {
+      this.activeCover = null;
+    }
+
     const details = session.song.songName;
     const state = session.song.difficulty;
-    const stateChanged = details !== this.lifecycle.lastDetails || state !== this.lifecycle.lastState;
+    const stateChanged =
+      details !== this.lifecycle.lastDetails ||
+      state !== this.lifecycle.lastState ||
+      largeImageUrl !== this.lifecycle.lastLargeImageUrl;
     if (!wasActive || hadGrace || hadPendingClear || stateChanged || now - this.lifecycle.lastCommittedAt >= this.config.questHeartbeatMinMs) {
-      await this.questSync.commitPlaying(details, state, now);
+      await this.questSync.commitPlaying(details, state, now, largeImageUrl);
     } else {
       await this.persistLifecycle();
     }
@@ -403,8 +464,8 @@ export class BeatSaberRoomController {
 
     this.sockets.maybePersistPublisherMark(ws, mark, now, true);
     if (!result.duplicate && now - this.lifecycle.lastCommittedAt >= this.config.questFrameHeartbeatMs) {
-      const { details, state } = this.currentSongQuestDetails();
-      this.questSync.scheduleFrameHeartbeat(details, state, now);
+      const { details, state, largeImageUrl } = this.currentSongQuestState();
+      this.questSync.scheduleFrameHeartbeat(details, state, now, largeImageUrl);
     }
     await this.ensureAlarmIfUnset(now);
   }
@@ -420,6 +481,7 @@ export class BeatSaberRoomController {
     if (!this.room.getSession()) {
       if (event.type === "end" && this.lifecycle.liveSessionId === event.sessionId) {
         // 断线或休眠期间单曲已结束：只向在线观众补发 state:end，绝不回播旧动作。
+        this.activeCover = null;
         this.sockets.broadcastJson({
           type: "state",
           data: { event, status: "ended", stats: this.room.getStats(now), serverNowMs: now },
@@ -428,7 +490,7 @@ export class BeatSaberRoomController {
         this.lifecycle.endedAt = null;
         this.lifecycle.graceUntil = null;
         this.lifecycle.pendingClear = null;
-        if (this.lifecycle.active) await this.questSync.commitPlaying(null, null, now);
+        if (this.lifecycle.active) await this.questSync.commitPlaying(null, null, now, BEAT_SABER_COVER_URL);
         else await this.persistLifecycle();
         await this.syncAlarm(now);
         return;
@@ -460,9 +522,10 @@ export class BeatSaberRoomController {
     }
 
     if (!result.duplicate) {
+      this.activeCover = null;
       this.clearEvictedLevelMeta();
       this.lifecycle.endedAt = now;
-      if (this.lifecycle.active) await this.questSync.commitPlaying(null, null, now);
+      if (this.lifecycle.active) await this.questSync.commitPlaying(null, null, now, BEAT_SABER_COVER_URL);
       else await this.persistLifecycle();
       await this.syncAlarm(now);
     } else if (hadGrace) {
@@ -528,14 +591,19 @@ export class BeatSaberRoomController {
     this.lifecycle.reannounceDeadline = null;
     this.lifecycle.lastDetails = null;
     this.lifecycle.lastState = null;
+    this.lifecycle.lastLargeImageUrl = null;
   }
 
-  private currentSongQuestDetails(): { details: string | null; state: string | null } {
+  private currentSongQuestState(): { details: string | null; state: string | null; largeImageUrl: string } {
     const session = this.room.getSession();
     const status = this.room.getStatus();
-    return session && (status === "live" || status === "paused")
-      ? { details: session.song.songName, state: session.song.difficulty }
-      : { details: null, state: null };
+    if (session && (status === "live" || status === "paused")) {
+      const largeImageUrl = this.activeCover?.sessionId === session.sessionId
+        ? beatSaberSongCoverPath(this.activeCover.token)
+        : BEAT_SABER_COVER_URL;
+      return { details: session.song.songName, state: session.song.difficulty, largeImageUrl };
+    }
+    return { details: null, state: null, largeImageUrl: BEAT_SABER_COVER_URL };
   }
 
   private async persistLifecycle(): Promise<void> {

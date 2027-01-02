@@ -16,6 +16,7 @@ import {
   parseIngestPoseBatch,
 } from "./beatsaber-protocol.ts";
 import {
+  decodeCoverJpegBytes,
   parseIngestControlMessage,
   parseViewerControlMessage,
   sanitizeCoverDataUrl,
@@ -181,6 +182,9 @@ test("session_start 兼容原版 v2 与扩展 chart/chromaPatch/cover，并剥�
 
 test("cover 校验拒绝任意 URL、非 JPEG 与超过 96 KiB 的数据", () => {
   assert.equal(sanitizeCoverDataUrl(VALID_JPEG_COVER), VALID_JPEG_COVER);
+  assert.deepEqual(decodeCoverJpegBytes(VALID_JPEG_COVER), new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10]));
+  assert.equal(decodeCoverJpegBytes("https://evil.example/cover.jpg"), null);
+  assert.equal(decodeCoverJpegBytes("data:image/jpeg;base64,!!!invalid!!!"), null);
   assert.equal(sanitizeCoverDataUrl("https://evil.example/cover.jpg"), undefined);
   assert.equal(sanitizeCoverDataUrl("file:///sdcard/cover.jpg"), undefined);
   assert.equal(sanitizeCoverDataUrl("data:image/svg+xml;base64,PHN2Zz48L3N2Zz4="), undefined);

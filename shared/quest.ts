@@ -1,6 +1,8 @@
 import { mirrorKey } from "@shared/storage";
 
 export const QUEST_STALE_MS = 5 * 60_000;
+export const BEAT_SABER_COVER_URL = "https://www.oculus.com/rich_presence/image/2448060205267927/";
+export const BEAT_SABER_SONG_COVER_PREFIX = "/api/beatsaber/cover/";
 
 export type QuestPlaying = {
   name: string;
@@ -23,7 +25,7 @@ export type QuestPresence = {
 // discordStatus 只在上报与存储里：它是 Discord 账号的在线状态，不是 Quest 本身，公开的 QuestNow 不带。
 export type QuestNow = Omit<QuestPresence, "discordStatus"> & { available: boolean };
 
-export const questMirror = mirrorKey<QuestPresence>(["quest", "presence"]);
+export const questMirror = /*#__PURE__*/ mirrorKey<QuestPresence>(["quest", "presence"]);
 
 export function questNow(presence: QuestPresence | null, now = Date.now()): QuestNow {
   const available = presence != null && now - Math.min(presence.observedAt, presence.receivedAt) < QUEST_STALE_MS;

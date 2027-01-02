@@ -48,21 +48,29 @@ export function utf8ByteLength(text: string): number {
 }
 
 // 封面仅接受 <= 96 KiB 的 JPEG data URL，并核对 SOI 魔数 0xFF 0xD8 0xFF，拒绝任意 URL、本地路径与非 JPEG。
-export function sanitizeCoverDataUrl(value: unknown): string | undefined {
-  if (typeof value !== "string" || !value) return undefined;
-  if (!value.startsWith(JPEG_DATA_URL_PREFIX)) return undefined;
-  if (value.length > MAX_COVER_DATA_URL_BYTES) return undefined;
+export function decodeCoverJpegBytes(value: unknown): Uint8Array<ArrayBuffer> | null {
+  if (typeof value !== "string" || !value) return null;
+  if (!value.startsWith(JPEG_DATA_URL_PREFIX)) return null;
+  if (value.length > MAX_COVER_DATA_URL_BYTES) return null;
   const b64 = value.slice(JPEG_DATA_URL_PREFIX.length);
-  if (b64.length < 4 || b64.length % 4 !== 0 || !BASE64_RE.test(b64)) return undefined;
+  if (b64.length < 4 || b64.length % 4 !== 0 || !BASE64_RE.test(b64)) return null;
   try {
-    const head = atob(b64.slice(0, 4));
-    if (head.length < 3 || head.charCodeAt(0) !== 0xff || head.charCodeAt(1) !== 0xd8 || head.charCodeAt(2) !== 0xff) {
-      return undefined;
+    const bin = atob(b64);
+    if (bin.length < 3 || bin.charCodeAt(0) !== 0xff || bin.charCodeAt(1) !== 0xd8 || bin.charCodeAt(2) !== 0xff) {
+      return null;
     }
+    const bytes = new Uint8Array(new ArrayBuffer(bin.length));
+    for (let i = 0; i < bin.length; i++) {
+      bytes[i] = bin.charCodeAt(i);
+    }
+    return bytes;
   } catch {
-    return undefined;
+    return null;
   }
-  return value;
+}
+
+export function sanitizeCoverDataUrl(value: unknown): string | undefined {
+  return decodeCoverJpegBytes(value) ? (value as string) : undefined;
 }
 
 export function parseSessionStart(raw: unknown): SessionStartPayload | null {

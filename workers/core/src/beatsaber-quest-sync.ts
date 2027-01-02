@@ -1,11 +1,12 @@
 import type { PreparedQuestReport } from "@shared/ingest/quest";
+import { BEAT_SABER_COVER_URL } from "@shared/quest";
 
 import {
   CLEAR_RETRY_BASE_MS,
   CLEAR_RETRY_MAX_ATTEMPTS,
   type QuestLifecycleMeta,
 } from "./beatsaber-lifecycle";
-import { buildBeatSaberPlaying, buildQuestReport } from "./beatsaber-quest";
+import { buildBeatSaberPlaying, buildQuestReport, safeBeatSaberLargeImageUrl } from "./beatsaber-quest";
 
 export interface QuestSyncDeps {
   lifecycle: () => QuestLifecycleMeta;
@@ -55,20 +56,23 @@ export class BeatSaberQuestSync {
   private enqueuePlaying(
     details: string | null,
     state: string | null,
+    largeImageUrl: string,
     now: number,
     label: "playing" | "heartbeat",
   ): Promise<void> {
     const lifecycle = this.getLifecycle();
     const startedAt = lifecycle.appStartedAt ?? now;
+    const safeCover = safeBeatSaberLargeImageUrl(largeImageUrl);
     lifecycle.appStartedAt = startedAt;
     lifecycle.lastDetails = details;
     lifecycle.lastState = state;
+    lifecycle.lastLargeImageUrl = safeCover;
     lifecycle.pendingClear = null;
     const observedAt = this.nextObservedAt(now);
     const command = buildQuestReport({
       observedAt,
       receivedAt: now,
-      playing: buildBeatSaberPlaying({ startedAt, details, state }),
+      playing: buildBeatSaberPlaying({ startedAt, details, state, largeImageUrl: safeCover }),
     });
     const persist = this.persistLifecycle();
     return this.enqueue(async () => {
@@ -86,12 +90,22 @@ export class BeatSaberQuestSync {
     });
   }
 
-  async commitPlaying(details: string | null, state: string | null, now: number): Promise<void> {
-    await this.enqueuePlaying(details, state, now, "playing");
+  async commitPlaying(
+    details: string | null,
+    state: string | null,
+    now: number,
+    largeImageUrl: string = BEAT_SABER_COVER_URL,
+  ): Promise<void> {
+    await this.enqueuePlaying(details, state, largeImageUrl, now, "playing");
   }
 
-  scheduleFrameHeartbeat(details: string | null, state: string | null, now: number): void {
-    this.waitUntil(this.enqueuePlaying(details, state, now, "heartbeat"));
+  scheduleFrameHeartbeat(
+    details: string | null,
+    state: string | null,
+    now: number,
+    largeImageUrl: string = BEAT_SABER_COVER_URL,
+  ): void {
+    this.waitUntil(this.enqueuePlaying(details, state, largeImageUrl, now, "heartbeat"));
   }
 
   async commitClear(now: number): Promise<void> {
@@ -102,6 +116,7 @@ export class BeatSaberQuestSync {
     lifecycle.graceUntil = null;
     lifecycle.lastDetails = null;
     lifecycle.lastState = null;
+    lifecycle.lastLargeImageUrl = null;
     lifecycle.endedAt = null;
     lifecycle.liveSessionId = null;
     lifecycle.livePaused = false;
