@@ -6,8 +6,10 @@ import { Link } from "react-router";
 import { HomeLink } from "@/components/home-link";
 import { ThemeToggle } from "@/components/theme-toggle";
 import { Card } from "@/components/ui/card";
+import { useMounted } from "@/hooks/use-mounted-at";
 
 export function EntryWarning({ onContinue }: { onContinue: () => void }) {
+  const mounted = useMounted();
   return (
     <div className="relative z-10 flex min-h-dvh flex-col dark:bg-background">
       <header className="border-b border-line bg-background">
@@ -57,8 +59,9 @@ export function EntryWarning({ onContinue }: { onContinue: () => void }) {
 
               <button
                 type="button"
+                disabled={!mounted}
                 onClick={onContinue}
-                className="paper-card inline-flex min-h-11 cursor-pointer items-center justify-center border border-line-strong bg-foreground px-5 py-2 text-xs font-semibold text-surface transition-opacity hover:opacity-90 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-foreground sm:min-h-9"
+                className="paper-card inline-flex min-h-11 cursor-pointer items-center justify-center border border-line-strong bg-foreground px-5 py-2 text-xs font-semibold text-surface transition-opacity hover:opacity-90 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-foreground disabled:transform-none disabled:cursor-progress disabled:opacity-45 disabled:hover:opacity-45 sm:min-h-9"
               >
                 Continue to live view
               </button>
