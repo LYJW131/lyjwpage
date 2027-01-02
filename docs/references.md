@@ -260,7 +260,7 @@
   - 状态：试用，讲解动画用在第 01 章（第 10 章回顾第 01 章的那一站借同一个世界）；站点上落在 `src/components/space-backdrop/aoko-stage.ts`、`src/components/space-backdrop/aoko-gl.ts`、`src/components/space-backdrop/aoko.ts` 及同目录的 `aoko-*.ts`（按下秘技才动态加载）与 `/beatsaber` 独立实验页场景模块（无主页入口）。按 three 0.186.1 打成 IIFE 的 `window.THREE`，重建命令见 `docs/explainer/README.md`。落在 `docs/explainer/v2/vendor/three-entry.mjs`、`docs/explainer/v2/vendor/three.min.js`、`docs/explainer/v2/ch01-world.js`、`docs/explainer/v2/ch01-models.js`、`docs/explainer/v2/ch01-dial.js`、`docs/explainer/v2/ch10-relay.js`。
 - **Supermedium 3D 音游观战静态资源**（MIT 许可，`Copyright © 2018 Supermedium`，随附 MIT 授权声明文件）
   - 是什么：采用 MIT 协议发布的开源 3D 音游观战模型（方块、箭头、圆点、炸弹、链条、激光、基础舞台与头显模型）、贴图与基础交互音效素材。
-  - 取了什么：仅选用随附 MIT 许可的 3D 模型、贴图与基础交互音效用于 `/beatsaber` 独立实验页的只读观战画面；不复制官方游戏文件，不下载歌曲或 BeatSaver zip，不发布或上传原曲音频、整谱或原始录像。
+  - 取了什么：仅选用随附 MIT 许可的 3D 模型、贴图与基础交互音效用于 `/beatsaber` 独立实验页的只读观战画面；不复制官方游戏文件，原始曲库文件不进公开仓库。自定义曲包统一存放在私有 R2 桶 `lyjw-beatsaber`（经 `ingest` 的 Access 鉴权与 Quest 镜像同步），观战页仅通过当前直播会话签发的短时同源路径 `/api/beatsaber/packs/<令牌>` 按需读取并在浏览器本地缓存复用。
   - 状态：采用。落在 `/beatsaber` 实验页静态资源与 3D 观战场景模块（架构与契约见 [遥测与实时状态子系统](./telemetry-subsystems.md#15-meta-quest-与-beat-saber-实时遥测与观战)）。
 - **[Bandwidth-efficient rendering](https://community.arm.com/cfs-file/__key/communityserver-blogs-components-weblogfiles/00-00-00-20-66/siggraph2015_2D00_mmg_2D00_marius_2D00_slides.pdf)**（Marius Bjørge，ARM，SIGGRAPH 2015）里的 dual filter 模糊（常称 dual Kawase）
   - 是什么：泛光用的模糊：逐级降一半分辨率、每级四个对角采样，再逐级放大、每级八个采样，比高斯模糊省带宽。

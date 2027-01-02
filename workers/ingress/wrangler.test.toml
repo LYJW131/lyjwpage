@@ -28,6 +28,11 @@ entrypoint = "Collector"
 binding = "IMAGES"
 bucket_name = "lyjw-homepage"
 
+[[r2_buckets]]
+binding = "BEATSABER_PACKS"
+bucket_name = "lyjw-beatsaber"
+preview_bucket_name = "lyjw-beatsaber-test"
+
 [[kv_namespaces]]
 binding = "LAG"
 id = "00000000000000000000000000000001"

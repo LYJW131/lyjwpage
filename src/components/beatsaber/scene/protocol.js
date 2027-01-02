@@ -316,3 +316,118 @@ export function buildVisualLayout(liveNotes, chartData) {
   const sorted = [...merged].sort((a, b) => a.st - b.st);
   return { parts, notes: sorted };
 }
+
+const COLOR_SCHEME_KEYS = [
+  'saberLeft',
+  'saberRight',
+  'envLeft',
+  'envRight',
+  'envLeftBoost',
+  'envRightBoost',
+  'obstacle',
+];
+
+export function mergeColorSchemes(mapScheme, sessionScheme) {
+  const merged = {};
+  let count = 0;
+  for (const src of [mapScheme, sessionScheme]) {
+    if (!src || typeof src !== 'object') continue;
+    for (const key of COLOR_SCHEME_KEYS) {
+      const c = src[key];
+      if (c && Number.isFinite(c.r) && Number.isFinite(c.g) && Number.isFinite(c.b)) {
+        merged[key] = c;
+        count++;
+      }
+    }
+  }
+  return count > 0 ? merged : undefined;
+}
+
+function hasItems(arr) {
+  return Array.isArray(arr) && arr.length > 0;
+}
+
+function hasKeys(obj) {
+  return Boolean(obj && typeof obj === 'object' && Object.keys(obj).length > 0);
+}
+
+// Merge hydrated map pack data into the active session without clobbering
+// Quest's already-mirrored runtime chart or explicit color overrides.
+export function mergeSessionPack(session, packResult) {
+  if (!session || !packResult) return session;
+  const env = session.environment || {};
+  const existingChart = env.chart || null;
+  const existingPatch = env.chromaPatch || null;
+  const packChart = packResult.chart || null;
+  const packPatch = packResult.chromaPatch || null;
+
+  const colorScheme = mergeColorSchemes(packResult.mapColorScheme, env.colorScheme);
+  const environmentName = packResult.environmentName || env.environmentName || 'DefaultEnvironment';
+
+  let chromaPatch = existingPatch;
+  if (packPatch) {
+    const materials = hasKeys(packPatch.materials) ? packPatch.materials : existingPatch?.materials || {};
+    const environment = hasItems(packPatch.environment) ? packPatch.environment : existingPatch?.environment || [];
+    const basicBeatmapEvents = hasItems(packPatch.basicBeatmapEvents)
+      ? packPatch.basicBeatmapEvents
+      : existingPatch?.basicBeatmapEvents;
+    const colorBoostBeatmapEvents = hasItems(packPatch.colorBoostBeatmapEvents)
+      ? packPatch.colorBoostBeatmapEvents
+      : existingPatch?.colorBoostBeatmapEvents;
+    const obstacles = hasItems(existingChart?.obstacles)
+      ? existingChart.obstacles
+      : hasItems(existingPatch?.obstacles)
+        ? existingPatch.obstacles
+        : packPatch.obstacles;
+    chromaPatch = {
+      version: packPatch.version || existingPatch?.version || '3.3.0',
+      materials,
+      environment,
+      ...(basicBeatmapEvents ? { basicBeatmapEvents } : {}),
+      ...(colorBoostBeatmapEvents ? { colorBoostBeatmapEvents } : {}),
+      ...(obstacles ? { obstacles } : {}),
+    };
+  }
+
+  let chart = existingChart;
+  if (packChart) {
+    chart = {
+      colorNotes: hasItems(existingChart?.colorNotes) ? existingChart.colorNotes : packChart.colorNotes,
+      bombNotes: hasItems(existingChart?.bombNotes) ? existingChart.bombNotes : packChart.bombNotes,
+      sliders: hasItems(existingChart?.sliders) ? existingChart.sliders : packChart.sliders,
+      burstSliders: hasItems(existingChart?.burstSliders) ? existingChart.burstSliders : packChart.burstSliders,
+      obstacles: hasItems(existingChart?.obstacles) ? existingChart.obstacles : packChart.obstacles,
+      bpmEvents: hasItems(existingChart?.bpmEvents) ? existingChart.bpmEvents : packChart.bpmEvents,
+      basicBeatmapEvents: hasItems(packPatch?.basicBeatmapEvents)
+        ? packPatch.basicBeatmapEvents
+        : hasItems(existingChart?.basicBeatmapEvents)
+          ? existingChart.basicBeatmapEvents
+          : packChart.basicBeatmapEvents,
+      colorBoostBeatmapEvents: hasItems(packPatch?.colorBoostBeatmapEvents)
+        ? packPatch.colorBoostBeatmapEvents
+        : hasItems(existingChart?.colorBoostBeatmapEvents)
+          ? existingChart.colorBoostBeatmapEvents
+          : packChart.colorBoostBeatmapEvents,
+    };
+  }
+
+  const song = session.song
+    ? {
+        ...session.song,
+        bpm: Number(session.song.bpm) > 0 ? session.song.bpm : packResult.bpm || session.song.bpm,
+        njs: Number(session.song.njs) > 0 ? session.song.njs : packResult.njs || session.song.njs,
+      }
+    : session.song;
+
+  return {
+    ...session,
+    song,
+    environment: {
+      ...env,
+      environmentName,
+      ...(colorScheme ? { colorScheme } : {}),
+      ...(chromaPatch ? { chromaPatch } : {}),
+      ...(chart ? { chart } : {}),
+    },
+  };
+}

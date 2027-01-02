@@ -1,0 +1,113 @@
+export function audioResumeMarginSec(targetLagSec) {
+  return Math.min(1.8, Math.max(0.35, targetLagSec * 0.75));
+}
+
+export function advanceStreamPlayhead(state, nowMs, audioSync) {
+  const dt = Math.min(0.1, Math.max(0, (nowMs - state.lastWallMs) / 1000));
+  state.lastWallMs = nowMs;
+  const engine = audioSync?.engine ?? null;
+
+  if (!state.hasPlayhead && state.frameCount > 0) {
+    state._maybeStartPlayhead();
+  }
+
+  if (!state.hasPlayhead) {
+    return { dt, jumped: false, still: false };
+  }
+
+  if (state.status === 'paused') {
+    if (engine?.playing) engine.stop(0.025);
+    return { dt, jumped: false, still: true };
+  }
+
+  if (state.status === 'ended') {
+    if (engine?.playing) engine.stop(0.03);
+    if (!state.endedSettled && state.playhead < state.latestSongTime - 0.015) {
+      state.playhead = Math.min(state.latestSongTime, state.playhead + dt);
+      if (state.playhead >= state.latestSongTime - 0.015) {
+        state.playhead = state.latestSongTime;
+        state.endedSettled = true;
+      }
+      return { dt, jumped: false, still: false };
+    }
+    state.endedSettled = true;
+    return { dt, jumped: false, still: true };
+  }
+
+  if (state.status === 'live') {
+    const firstT = state.frames[0] || 0;
+    const maxSafeT = Math.max(firstT, state.latestSongTime - 0.04);
+    const estLiveEdge = state.getEstimatedLiveEdge(nowMs);
+    const targetT = Math.max(firstT, estLiveEdge - state.targetLagSec);
+    const wantAudio = Boolean(audioSync?.enabled && engine && state.audioReady);
+
+    if (state.audioWaitingForBuffer) {
+      if (!wantAudio) {
+        state.audioWaitingForBuffer = false;
+      } else {
+        state._maybeClearAudioBufferWait();
+        if (state.audioWaitingForBuffer) {
+          if (engine.playing) engine.stop(0.025);
+          return { dt, jumped: false, still: true };
+        }
+      }
+    }
+
+    let next = state.playhead + dt;
+    let resynced = false;
+    const preDrift = targetT - state.playhead;
+
+    if (wantAudio && !engine.playing && preDrift > 1.8) {
+      state.playhead = Math.min(maxSafeT, targetT);
+      next = state.playhead;
+      resynced = true;
+    }
+
+    // Only the frame loop starts or hands off playback so button clicks, late decodes,
+    // resumes, or incoming chunks never rewind the picture or double-start audio.
+    if (wantAudio && !engine.playing && next < maxSafeT) {
+      engine.startAt(next + state.songTimeOffset);
+    }
+
+    if (engine?.playing) {
+      if (!audioSync?.enabled) {
+        engine.stop(0.025);
+      } else if (targetT - state.playhead > 2.5) {
+        state.playhead = Math.min(maxSafeT, targetT);
+        engine.stop(0);
+        if (state.playhead < maxSafeT) {
+          engine.startAt(state.playhead + state.songTimeOffset);
+        }
+        return { dt, jumped: true, still: false };
+      } else {
+        const audioT = engine.getSongTime() - state.songTimeOffset;
+        const error = audioT - next;
+        const maxAdjust = dt * 0.1;
+        const syncedRaw =
+          error > 0.25
+            ? audioT
+            : next + Math.max(-maxAdjust, Math.min(maxAdjust, error * 0.15));
+        const monotonic = Math.max(state.playhead, syncedRaw);
+        state.playhead = Math.min(maxSafeT, monotonic);
+        if (audioT >= maxSafeT) {
+          state.audioWaitingForBuffer = true;
+          engine.stop(0.025);
+        }
+        return { dt, jumped: resynced || error > 0.25, still: false };
+      }
+    }
+
+    const drift = targetT - state.playhead;
+
+    if (Math.abs(drift) > 1.8) {
+      state.playhead = Math.min(maxSafeT, targetT);
+      return { dt, jumped: true, still: false };
+    }
+
+    const rate = drift > 0.14 ? 1.025 : drift < -0.14 ? 0.975 : 1.0;
+    state.playhead = Math.min(maxSafeT, state.playhead + dt * rate);
+    return { dt, jumped: false, still: false };
+  }
+
+  return { dt, jumped: false, still: false };
+}

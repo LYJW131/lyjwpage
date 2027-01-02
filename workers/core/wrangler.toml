@@ -34,6 +34,10 @@ binding = "HISTORY"
 database_name = "lyjwpage-history"
 database_id = "bf3a227f-d12e-428a-8f4e-0f56b97464df"
 
+[[r2_buckets]]
+binding = "BEATSABER_PACKS"
+bucket_name = "lyjw-beatsaber"
+
 [observability]
 enabled = true
 

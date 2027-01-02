@@ -23,15 +23,24 @@ function fetchSoundBytes(url) {
 }
 
 export class LiveAudioEngine {
-  constructor(soundBase = DEFAULT_SOUND_BASE) {
+  constructor(soundBase = DEFAULT_SOUND_BASE, opts = {}) {
     this.soundBase = soundBase;
+    this._loadOggDecoder = opts.loadOggDecoder ?? (() => import('@wasm-audio-decoders/ogg-vorbis'));
     this.ctx = null;
     this.masterGain = null;
+    this.musicGain = null;
     this.hitBus = null;
     this.saberFilterIn = null;
     this.hitLimiter = null;
 
-    // Never autoplay: audio stays off until the viewer clicks the SFX toggle.
+    this.musicSource = null;
+    this.musicBuffer = null;
+    this.playing = false;
+    this.startCtxTime = 0;
+    this.startOffsetSec = 0;
+    this.startCount = 0;
+
+    // Never autoplay: audio stays off until the viewer clicks Music or SFX.
     this.hitMode = 'off'; // 'off' | 'saber' | 'tick'
     this.hitVolume = 0.24;
     this._sfxRaw = { saber: null, tick: null };
@@ -67,6 +76,10 @@ export class LiveAudioEngine {
       this.masterGain = this.ctx.createGain();
       this.masterGain.gain.value = 0.95;
       this.masterGain.connect(this.ctx.destination);
+
+      this.musicGain = this.ctx.createGain();
+      this.musicGain.gain.value = 0;
+      this.musicGain.connect(this.masterGain);
 
       this.hitLimiter = this.ctx.createDynamicsCompressor();
       this.hitLimiter.threshold.value = -12;
@@ -207,11 +220,145 @@ export class LiveAudioEngine {
     void this.ensureHitBuffersDecoded();
   }
 
+  async decodeMusic(audioBytes) {
+    if (this._disposed || !audioBytes) return null;
+    const u8 =
+      audioBytes instanceof Uint8Array
+        ? audioBytes
+        : audioBytes instanceof ArrayBuffer
+          ? new Uint8Array(audioBytes)
+          : ArrayBuffer.isView(audioBytes)
+            ? new Uint8Array(audioBytes.buffer, audioBytes.byteOffset, audioBytes.byteLength)
+            : null;
+    if (!u8 || u8.byteLength === 0) return null;
+
+    const ctx = this.ensureContext();
+    if (!ctx || this._disposed) return null;
+
+    try {
+      const decoded = await ctx.decodeAudioData(u8.slice().buffer);
+      if (this._disposed) return null;
+      void this.ensureHitBuffersDecoded();
+      return decoded;
+    } catch {
+      // Native decode fails on Safari/WebKit for Ogg Vorbis (.egg); fall back lazily to WASM.
+      if (this._disposed || !this.ctx) return null;
+      return this._decodeOggVorbisFallback(ctx, u8);
+    }
+  }
+
+  async _decodeOggVorbisFallback(ctx, u8) {
+    const mod = await this._loadOggDecoder();
+    if (this._disposed || !this.ctx) return null;
+    const OggVorbisDecoderCtor = mod?.OggVorbisDecoder ?? mod?.default;
+    if (typeof OggVorbisDecoderCtor !== 'function') {
+      throw new Error('OggVorbisDecoder unavailable');
+    }
+
+    const decoder = new OggVorbisDecoderCtor();
+    try {
+      await decoder.ready;
+      if (this._disposed || !this.ctx) return null;
+      const decoded = await decoder.decodeFile(u8);
+      if (this._disposed || !this.ctx) return null;
+
+      const channelData = decoded?.channelData;
+      const sampleRate = decoded?.sampleRate;
+      const length = decoded?.samplesDecoded ?? channelData?.[0]?.length ?? 0;
+      if (!Array.isArray(channelData) || channelData.length === 0 || !(length > 0) || !(sampleRate > 0)) {
+        throw new Error('Ogg Vorbis decode returned empty audio');
+      }
+
+      const audioBuffer = ctx.createBuffer(channelData.length, length, sampleRate);
+      for (let ch = 0; ch < channelData.length; ch++) {
+        const samples = channelData[ch];
+        const slice = samples.length === length ? samples : samples.subarray(0, length);
+        audioBuffer.getChannelData(ch).set(slice);
+      }
+      void this.ensureHitBuffersDecoded();
+      return audioBuffer;
+    } finally {
+      try {
+        decoder.free();
+      } catch {}
+    }
+  }
+
+  stop(fadeSec = 0.022) {
+    const src = this.musicSource;
+    this.musicSource = null;
+    this.playing = false;
+    this._scheduledNoteIds.clear();
+    if (!src || !this.ctx || !this.musicGain) return;
+    const now = this.ctx.currentTime;
+    try {
+      this.musicGain.gain.cancelScheduledValues(now);
+      this.musicGain.gain.setValueAtTime(this.musicGain.gain.value, now);
+      if (fadeSec > 0) {
+        this.musicGain.gain.linearRampToValueAtTime(0.0001, now + fadeSec);
+        src.stop(now + fadeSec + 0.012);
+      } else {
+        this.musicGain.gain.setValueAtTime(0.0001, now);
+        src.stop();
+      }
+    } catch {
+      try {
+        src.stop();
+      } catch {}
+    }
+  }
+
+  startAt(songOffsetSec) {
+    if (this._disposed || !this.musicBuffer || !this.ctx || !this.musicGain) return false;
+    if (this.ctx.state !== 'running') return false;
+    this.stop(0.012);
+
+    // Animation keeps advancing while audio schedules ahead; advance offset by the same lead.
+    const lead = Math.max(0.018, -songOffsetSec);
+    const offset = songOffsetSec + lead;
+    if (!Number.isFinite(offset) || offset < 0 || offset >= this.musicBuffer.duration - 0.05) return false;
+
+    const src = this.ctx.createBufferSource();
+    src.buffer = this.musicBuffer;
+    src.playbackRate.value = 1.0;
+    src.connect(this.musicGain);
+
+    const now = this.ctx.currentTime;
+    const startAtCtx = now + lead;
+    this.musicGain.gain.cancelScheduledValues(now);
+    this.musicGain.gain.setValueAtTime(0.0001, startAtCtx);
+    this.musicGain.gain.linearRampToValueAtTime(0.94, startAtCtx + 0.028);
+    src.start(startAtCtx, offset);
+
+    src.onended = () => {
+      if (this.musicSource === src) {
+        this.musicSource = null;
+        this.playing = false;
+      }
+    };
+
+    this.musicSource = src;
+    this.startCtxTime = startAtCtx;
+    this.startOffsetSec = offset;
+    this.playing = true;
+    this.startCount++;
+    this._scheduledNoteIds.clear();
+    return true;
+  }
+
+  getSongTime() {
+    if (!this.playing || !this.ctx) return this.startOffsetSec;
+    return this.startOffsetSec + (this.ctx.currentTime - this.startCtxTime);
+  }
+
   _teardownContext() {
+    this.stop(0);
+    this.musicBuffer = null;
     if (!this.ctx) return;
     const ctx = this.ctx;
     this.ctx = null;
     this.masterGain = null;
+    this.musicGain = null;
     this.hitBus = null;
     this.saberFilterIn = null;
     this.hitLimiter = null;
@@ -234,7 +381,7 @@ export class LiveAudioEngine {
     this._scheduledNoteIds.clear();
   }
 
-  scheduleHits(playheadSec, notes) {
+  scheduleHits(playheadSec, notes, songTimeOffset = 0) {
     if (this._disposed || this.hitMode === 'off' || !this.ctx || !this.hitBus) return;
     if (this.ctx.state !== 'running') return;
 
@@ -254,7 +401,9 @@ export class LiveAudioEngine {
 
       this._scheduledNoteIds.add(n.id);
 
-      const targetCtxTime = ctxNow + (n.t - playheadSec);
+      const targetCtxTime = this.playing
+        ? this.startCtxTime + (n.t + songTimeOffset - this.startOffsetSec)
+        : ctxNow + (n.t - playheadSec);
       const fireAt = Math.max(ctxNow + 0.002, targetCtxTime);
       if (fireAt > ctxNow + 0.14) continue;
 

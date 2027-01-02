@@ -9,6 +9,7 @@ import {
   parseColorScheme,
   vec3,
 } from "./beatsaber-chart";
+import { parseBeatSaberPackHash } from "./beatsaber-packs";
 import {
   LIVE_PROTOCOL_VERSION,
   MAX_CONTROL_MESSAGE_BYTES,
@@ -24,6 +25,7 @@ import {
   type LiveNotePatch,
   type LiveWallHit,
   type MotionNotesPayload,
+  type PackReadyPayload,
   type PresenceEventPayload,
   type SessionStartPayload,
   type StateEventPayload,
@@ -305,6 +307,15 @@ export function parsePresenceEvent(raw: unknown): PresenceEventPayload | null {
   return { active: row.active };
 }
 
+export function parsePackReady(raw: unknown): PackReadyPayload | null {
+  const row = object(raw);
+  if (!row) return null;
+  const sessionId = cleanSafeIdentifier(row.sessionId, 128);
+  const hash = typeof row.hash === "string" ? parseBeatSaberPackHash(row.hash) : null;
+  if (!sessionId || !hash) return null;
+  return { sessionId, hash };
+}
+
 export function parseIngestControlMessage(rawText: string): ParseResult<IngestWsControlMessage> {
   if (rawText.length > MAX_SESSION_START_BYTES) {
     return { ok: false, error: "Message exceeds 2 MiB limit" };
@@ -334,6 +345,10 @@ export function parseIngestControlMessage(rawText: string): ParseResult<IngestWs
     case "session_start": {
       const data = parseSessionStart(msg.data);
       return data ? { ok: true, value: { type: "session_start", data }, wireBytes } : { ok: false, error: "Invalid session_start payload" };
+    }
+    case "pack_ready": {
+      const data = parsePackReady(msg.data);
+      return data ? { ok: true, value: { type: "pack_ready", data }, wireBytes } : { ok: false, error: "Invalid pack_ready payload" };
     }
     case "notes": {
       const data = parseMotionNotes(msg.data);

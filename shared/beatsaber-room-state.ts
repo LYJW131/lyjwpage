@@ -1,3 +1,4 @@
+import { parseBeatSaberPackHash, parseBeatSaberPackToken } from "./beatsaber-packs";
 import {
   BINARY_KIND_POSE_CATCHUP,
   FRAME_STRIDE,
@@ -243,10 +244,12 @@ export class BeatSaberRoomState {
   }
 
   // 同 sessionId 在 live/paused 期间重连重发 session_start：无缝续接，不清空历史也不重复广播重置观众计分。
+  // 客户端上报的 packUrl 一律剥离，仅允许由服务端校验 R2 后经 trustedPackUrl 写入。
   startSession(
     payload: SessionStartPayload,
     wireBytes = 0,
     nowMs = Date.now(),
+    opts?: { trustedPackUrl?: string },
   ): { ok: true; sessionId: string; resumed: boolean; ignored?: boolean } {
     if (this.session && this.session.sessionId === payload.sessionId) {
       if (this.status === "ended") {
@@ -255,7 +258,17 @@ export class BeatSaberRoomState {
       return { ok: true, sessionId: payload.sessionId, resumed: true };
     }
 
-    this.session = payload;
+    const { packUrl: _untrustedPackUrl, ...cleanSong } = payload.song;
+    void _untrustedPackUrl;
+    const trustedPackUrl = opts?.trustedPackUrl && parseBeatSaberPackToken(opts.trustedPackUrl) !== null
+      ? opts.trustedPackUrl
+      : undefined;
+    const sanitized: SessionStartPayload = {
+      ...payload,
+      song: trustedPackUrl ? { ...cleanSong, packUrl: trustedPackUrl } : cleanSong,
+    };
+
+    this.session = sanitized;
     this.status = "live";
     this.clearPoseBuffer();
     this.notes = [];
@@ -282,12 +295,46 @@ export class BeatSaberRoomState {
     this.broadcaster.broadcastJson({
       type: "session_start",
       data: {
-        session: payload,
+        session: sanitized,
         stats: this.getStats(nowMs),
         serverNowMs: nowMs,
       },
     });
-    return { ok: true, sessionId: payload.sessionId, resumed: false };
+    return { ok: true, sessionId: sanitized.sessionId, resumed: false };
+  }
+
+  setSessionPackUrl(
+    sessionId: string,
+    packUrl: string | undefined,
+    nowMs = Date.now(),
+    opts?: { hash?: string; broadcast?: boolean },
+  ): boolean {
+    if (!this.session || this.session.sessionId !== sessionId || (this.status !== "live" && this.status !== "paused")) {
+      return false;
+    }
+    if (packUrl !== undefined && parseBeatSaberPackToken(packUrl) === null) {
+      return false;
+    }
+    const prev = this.session.song.packUrl;
+    if (packUrl === undefined) {
+      if (prev !== undefined) {
+        const { packUrl: _removed, ...restSong } = this.session.song;
+        void _removed;
+        this.session = { ...this.session, song: restSong };
+      }
+      return true;
+    }
+    if (prev !== packUrl) {
+      this.session = { ...this.session, song: { ...this.session.song, packUrl } };
+      if (opts?.broadcast !== false) {
+        const hash = opts?.hash ?? parseBeatSaberPackHash(this.session.song.hash) ?? this.session.song.hash.toLowerCase();
+        this.broadcaster.broadcastJson({
+          type: "pack_ready",
+          data: { sessionId, hash, packUrl, serverNowMs: nowMs },
+        });
+      }
+    }
+    return true;
   }
 
   ingestBinaryPoseBatch(
@@ -398,6 +445,11 @@ export class BeatSaberRoomState {
       this.endReason = event.reason ?? "clear";
       this.finalScore = event.finalScore ?? null;
       this.latestSongTime = Math.max(this.latestSongTime, event.songTime);
+      if (this.session.song.packUrl !== undefined) {
+        const restSong = { ...this.session.song };
+        delete restSong.packUrl;
+        this.session = { ...this.session, song: restSong };
+      }
       // 单曲结束后不再保留过期动作帧。
       this.clearPoseBuffer();
     }

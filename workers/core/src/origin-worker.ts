@@ -14,8 +14,10 @@ import {
   type SocketSample,
 } from "./live-census";
 import { rejectBeatSaberWatchRequest } from "./beatsaber-lifecycle";
+import { serveBeatSaberPackRequest } from "./beatsaber-packs";
 import { serveBeatSaberCoverRequest } from "./beatsaber-quest";
 import { beatSaberRoom, liveRoom } from "./live-platform";
+import { BEATSABER_PACK_PREFIX } from "@shared/beatsaber-packs";
 import { BEATSABER_LIVE_PATH } from "@shared/beatsaber-protocol";
 import { BEAT_SABER_SONG_COVER_PREFIX } from "@shared/quest";
 import { getCorsHeaders, isAllowedOrigin, isForeignOrigin, jsonResponse } from "@shared/http-origins";
@@ -254,6 +256,12 @@ const worker = {
     if (url.pathname.startsWith(BEAT_SABER_SONG_COVER_PREFIX)) {
       return serveBeatSaberCoverRequest(request, env, (token) =>
         beatSaberRoom(env).fetch(new Request(`https://beatsaber/cover/${token}`)),
+      );
+    }
+
+    if (url.pathname.startsWith(BEATSABER_PACK_PREFIX)) {
+      return serveBeatSaberPackRequest(request, env, (token) =>
+        beatSaberRoom(env).fetch(new Request(`https://beatsaber/pack/${token}`)),
       );
     }
 

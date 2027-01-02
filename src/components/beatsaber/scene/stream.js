@@ -4,7 +4,9 @@ import {
   buildVisualLayout,
   decodePoseBatch,
   extractChartData,
+  mergeSessionPack,
 } from './protocol.js';
+import { advanceStreamPlayhead, audioResumeMarginSec } from './stream-clock.js';
 import { LiveSocketTransport, OFFLINE_AFTER_FAILURES } from './stream-socket.js';
 
 export const DEFAULT_TARGET_LAG_SEC = 0.6;
@@ -62,9 +64,12 @@ export class LiveStreamState {
     this.bpm = 130;
     this.njs = 18;
     this.jumpDistance = 18;
+    this.songTimeOffset = 0;
 
     this.playhead = 0;
     this.hasPlayhead = false;
+    this.audioReady = false;
+    this.audioWaitingForBuffer = false;
     this.firstFrameWallMs = 0;
     this.lastWallMs = this.now();
     this.liveEdgeSongTime = 0;
@@ -136,9 +141,12 @@ export class LiveStreamState {
     this.bpm = this.chartData.bpm;
     this.njs = Number(session?.song?.njs) > 0 ? Number(session.song.njs) : 18;
     this.jumpDistance = Number(session?.song?.jumpDistance) > 0 ? Number(session.song.jumpDistance) : 18;
+    this.songTimeOffset = 0;
 
     this.playhead = 0;
     this.hasPlayhead = false;
+    this.audioReady = false;
+    this.audioWaitingForBuffer = false;
     this.firstFrameWallMs = 0;
     this.lastWallMs = this.now();
     this.liveEdgeSongTime = 0;
@@ -168,7 +176,33 @@ export class LiveStreamState {
     this.layout = null;
     this.playhead = 0;
     this.hasPlayhead = false;
+    this.songTimeOffset = 0;
+    this.audioReady = false;
+    this.audioWaitingForBuffer = false;
     this.callbacks.onIdle?.();
+  }
+
+  applyPackChartData(packResult) {
+    if (!this.session || !packResult) return null;
+    if (packResult.sessionId && packResult.sessionId !== this.session.sessionId) return null;
+
+    if (Number.isFinite(packResult.songTimeOffset)) {
+      this.songTimeOffset = packResult.songTimeOffset;
+    }
+    this.session = mergeSessionPack(this.session, packResult);
+    this.chartData = extractChartData(this.session);
+    this.bpm = this.chartData.bpm;
+    if (Number(this.session.song?.njs) > 0) {
+      this.njs = Number(this.session.song.njs);
+    }
+    this.layout = null;
+    return this.chartData;
+  }
+
+  _maybeClearAudioBufferWait() {
+    if (this.audioWaitingForBuffer && this.latestSongTime - this.playhead >= audioResumeMarginSec(this.targetLagSec)) {
+      this.audioWaitingForBuffer = false;
+    }
   }
 
   getVisualLayout() {
@@ -251,6 +285,7 @@ export class LiveStreamState {
     if (added > 0) {
       if (!this.firstFrameWallMs) this.firstFrameWallMs = wallNow;
       this.frameCount = Math.floor(this.frames.length / FRAME_STRIDE);
+      this._maybeClearAudioBufferWait();
     }
     return added;
   }
@@ -374,6 +409,19 @@ export class LiveStreamState {
         const isFresh = !this.session || this.session.sessionId !== data.session.sessionId;
         if (isFresh) {
           this.resetSession(data.session, data.scoreBefore);
+        } else {
+          const nextPackUrl = typeof data.session.song?.packUrl === 'string' ? data.session.song.packUrl.trim() : '';
+          if (nextPackUrl && nextPackUrl !== this.session.song?.packUrl && this.session.song) {
+            this.session = {
+              ...this.session,
+              song: { ...this.session.song, packUrl: nextPackUrl },
+            };
+            this.callbacks.onPackReady?.(this.session, {
+              sessionId: this.session.sessionId,
+              hash: this.session.song.hash,
+              packUrl: nextPackUrl,
+            });
+          }
         }
         if (Number.isFinite(data.latestSongTime) && data.latestSongTime > this.latestSongTime) {
           this.latestSongTime = data.latestSongTime;
@@ -412,6 +460,29 @@ export class LiveStreamState {
       return;
     }
 
+    if (msg.type === 'pack_ready' && data) {
+      if (this.session && data.sessionId === this.session.sessionId) {
+        const nextPackUrl = typeof data.packUrl === 'string' ? data.packUrl.trim() : '';
+        if (nextPackUrl && this.session.song) {
+          const nextHash =
+            typeof data.hash === 'string' && data.hash.trim() && !this.session.song.hash
+              ? data.hash.trim()
+              : this.session.song.hash;
+          this.session = {
+            ...this.session,
+            song: {
+              ...this.session.song,
+              hash: nextHash,
+              packUrl: nextPackUrl,
+            },
+          };
+          this.callbacks.onPackReady?.(this.session, data);
+          this.callbacks.onStatusUpdate?.();
+        }
+      }
+      return;
+    }
+
     if (msg.type === 'notes' && data) {
       if (data.stats) this.stats = { ...this.stats, ...data.stats };
       const payload = data.payload ?? data;
@@ -443,12 +514,14 @@ export class LiveStreamState {
           : this.hasPlayhead
             ? this.playhead
             : this.latestSongTime;
+        this.audioWaitingForBuffer = false;
         this.callbacks.onStateChange?.('pause', ev);
       } else if (ev.type === 'resume') {
         if (Number.isFinite(ev.songTime) && ev.songTime > this.latestSongTime) {
           this.latestSongTime = ev.songTime;
         }
         this.pausedAtSongTime = null;
+        this.audioWaitingForBuffer = false;
         this.lastWallMs = this.now();
         this.liveEdgeWallMs = this.now();
         this.callbacks.onStateChange?.('resume', ev);
@@ -457,6 +530,7 @@ export class LiveStreamState {
           this.latestSongTime = ev.songTime;
         }
         this.pausedAtSongTime = null;
+        this.audioWaitingForBuffer = false;
         this.endReason = ev.reason ?? 'clear';
         this.finalScore = ev.finalScore ?? null;
         if (!this.hasPlayhead || this.playhead >= this.latestSongTime - 0.02) {
@@ -500,53 +574,8 @@ export class LiveStreamState {
     this._maybeStartPlayhead();
   }
 
-  advancePlayhead(nowMs = this.now()) {
-    const dt = Math.min(0.1, Math.max(0, (nowMs - this.lastWallMs) / 1000));
-    this.lastWallMs = nowMs;
-
-    if (!this.hasPlayhead && this.frameCount > 0) {
-      this._maybeStartPlayhead();
-    }
-
-    if (!this.hasPlayhead) {
-      return { dt, jumped: false, still: false };
-    }
-
-    if (this.status === 'paused') {
-      return { dt, jumped: false, still: true };
-    }
-
-    if (this.status === 'ended') {
-      if (!this.endedSettled && this.playhead < this.latestSongTime - 0.015) {
-        this.playhead = Math.min(this.latestSongTime, this.playhead + dt);
-        if (this.playhead >= this.latestSongTime - 0.015) {
-          this.playhead = this.latestSongTime;
-          this.endedSettled = true;
-        }
-        return { dt, jumped: false, still: false };
-      }
-      this.endedSettled = true;
-      return { dt, jumped: false, still: true };
-    }
-
-    if (this.status === 'live') {
-      const firstT = this.frames[0] || 0;
-      const maxSafeT = Math.max(firstT, this.latestSongTime - 0.04);
-      const estLiveEdge = this.getEstimatedLiveEdge(nowMs);
-      const targetT = Math.max(firstT, estLiveEdge - this.targetLagSec);
-      const drift = targetT - this.playhead;
-
-      if (Math.abs(drift) > 1.8) {
-        this.playhead = Math.min(maxSafeT, targetT);
-        return { dt, jumped: true, still: false };
-      }
-
-      const rate = drift > 0.14 ? 1.025 : drift < -0.14 ? 0.975 : 1.0;
-      this.playhead = Math.min(maxSafeT, this.playhead + dt * rate);
-      return { dt, jumped: false, still: false };
-    }
-
-    return { dt, jumped: false, still: false };
+  advancePlayhead(nowMs = this.now(), audioSync) {
+    return advanceStreamPlayhead(this, nowMs, audioSync);
   }
 
   dispose() {

@@ -9,7 +9,7 @@
 
 ## 代码职责
 
-- `src/index.ts`：入口；`src/worker.ts` 是全部路由、回执与拆分。
+- `src/index.ts`：入口；`src/worker.ts` 是全部路由、回执与拆分；`src/beatsaber-packs.ts` 与 `src/beatsaber-beatsaver.ts` 负责 Beat Saber 私有曲库包接口（ZIP 校验、CAS 清单与 BeatSaver 导入）。
 - `src/access-auth.ts`：验 Access 签的 JWT，按 `[vars.ACCESS_CLIENTS]` 查这把 service token 许不许做这件事。
 - 根目录 `shared/ingest/`：各来源的 prepare（收敛、逐字段校验、Emby 的 R2 HEAD），产出能结构化复制的命令。
   状态核心只 `import type` 这里的命令类型；PlayStation 上报器通过 `/api/ingest/playstation` 交入原始信封，由本入口 prepare。
@@ -23,6 +23,7 @@
 | --- | --- | --- | --- |
 | POST | `/api/ingest/<来源>` | `ingest:<来源>` | 来源清单是 `shared/ingest/prepare.ts#INGEST_SOURCES` |
 | GET (WebSocket) | `/api/ingest/quest` | `ingest:quest` | Quest / Beat Saber 实时遥测与在玩状态升级直通 `StateCore.fetch`（`https://core/quest`），不转发任何客户端头或查询串 |
+| GET / HEAD / PUT / DELETE / POST | `/api/ingest/quest/packs/*` | `ingest:quest` | Beat Saber 私有曲库包接口：`GET /manifest`、`HEAD`/`GET`/`PUT`/`DELETE /<40 位哈希>`、`POST /import`（BeatSaver 导入），读写 R2 桶 `lyjw-beatsaber` |
 | POST | `/api/ingest/agents/otlp` | `ingest:agents-otlp`、`ingest:mac-otlp` 或 `ingest:omarchy-otlp` | Claude Code 与 Devin CLI 的内置遥测（OTLP/HTTP JSON 指标，可 gzip），按权限分来源 |
 | POST | `/api/ingest/mac/otlp`、`/api/ingest/omarchy/otlp` | `ingest:mac-otlp` / `ingest:omarchy-otlp` | 那台机器上音乐播放器（Ringo）的播放事件（OTLP/HTTP 日志，protobuf 或 JSON，可 gzip），见下文「播放事件」 |
 | POST | `/api/ingest/agents/cards` | `ingest:agents-cards` | Claude 手上的重置卡张数，见下文「重置卡张数」 |
@@ -226,7 +227,7 @@ Claude Code 不把 `OTEL_*` 传给它运行的命令，`OTEL_EXPORTER_OTLP_PROTO
 - `[vars]`：`ACCESS_TEAM_DOMAIN`、`ACCESS_AUD`、`[vars.ACCESS_CLIENTS]`（见「鉴权」）；`EMBY_PUBLIC_URL`（Emby 条目的
   「在 Emby 里打开」链接，prepare 时拼进条目）。
 - `CORE`：状态核心的具名 entrypoint `StateCore`；`COLLECTOR`：采集 Worker 的具名 entrypoint `Collector`（补全「正在听」、部署通知后重拉）。
-- `IMAGES`：上报器直传图片的 R2 桶，只 HEAD；`LAG`、`CREDENTIALS`：可滞后层与共享凭据 KV，和 core、采集 Worker 同一份；
+- `IMAGES`：上报器直传图片的 R2 桶，只 HEAD；`BEATSABER_PACKS`：Beat Saber 私有曲库包 R2 桶 `lyjw-beatsaber`；`LAG`、`CREDENTIALS`：可滞后层与共享凭据 KV，和 core、采集 Worker 同一份；
   `HISTORY`：D1 `lyjwpage-history`，表结构归 `workers/core/migrations`，这里只写。
 
 日志与 Issues 在 Workers Observability 的服务 `ingress` 下；`[ingest]` 拒收、`[auth]` 越权是 warn 级日志，按消息前缀查。
@@ -277,6 +278,8 @@ node scripts/verify-core-worker.mjs
 ## Quest 实时游戏状态
 
 Quest 遥测统一走 `wss://ingest.homepage.lyjw.llc/api/ingest/quest`，权限 `ingest:quest`（标准 Access 双头 `CF-Access-Client-Id` / `CF-Access-Client-Secret` 经边缘签发 `Cf-Access-Jwt-Assertion`）。入口仅接受 `GET` + `Upgrade: websocket`（拒绝预览写入与旧 HTTP `POST`），鉴权通过后剥离所有客户端头与查询参数，构造仅含 `Upgrade: websocket` 的请求交给私有 `StateCore.fetch`（`https://core/quest`）。`shared/ingest/quest.ts#PreparedQuestReport` 仅保留给 `workers/core` 内部向 StateHub 提交 `shared/quest.ts#QuestPresence`，查询与推送见 [core Worker](../core/README.md)。
+
+同权限的私有曲库包接口挂载在 `/api/ingest/quest/packs/*`（`src/beatsaber-packs.ts#handleBeatSaberPacksRequest`，预览 Worker 一律 403 拒绝）：`GET /manifest` 读清单对象（键见 `shared/beatsaber-packs.ts#BEATSABER_PACK_MANIFEST_KEY`，缺失回空清单、`no-store`）；`HEAD`/`GET /<hash>` 探测与流式读取 `packs/<hash>.zip`；`PUT /<hash>` 有界读取（上限 `shared/beatsaber-packs.ts#MAX_BEATSABER_PACK_BYTES`）、纯 Web API 校验 ZIP 与 SongCore SHA1（绝不解压大音频）后写 R2 并用 `onlyIf` 条件写原子更新清单；`POST /import` 按 `hash` 或 BeatSaver `id` 查 `api.beatsaver.com`（白名单校验 `beatsaver.com` / `*.beatsaver.com` 防 SSRF）、已入桶则免重下、否则拉包验哈希入库；`DELETE /<hash>` 删对象并在清单中记删除墓碑。
 
 ## Omarchy 前台应用
 

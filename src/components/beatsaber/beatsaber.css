@@ -593,6 +593,14 @@
   stroke-linejoin: round;
 }
 
+.bs-host #btn-music {
+  min-width: 102px;
+}
+
+.bs-host #btn-music[data-unavailable="true"] {
+  opacity: 0.6;
+}
+
 .bs-host #btn-sfx,
 .bs-host #btn-debris {
   min-width: 96px;
@@ -769,8 +777,8 @@
     justify-content: center;
     width: 100%;
     border-radius: 20px;
-    padding: 5px;
-    gap: 5px;
+    padding: 4px;
+    gap: 4px;
   }
 
   .bs-host #cam-group {
@@ -789,25 +797,32 @@
     display: none;
   }
 
+  .bs-host #btn-music,
   .bs-host #btn-sfx,
   .bs-host #btn-debris {
     min-width: 0;
     min-height: 40px;
     height: 40px;
-    padding: 0 10px;
-    font-size: 11.5px;
+    padding: 0 7px;
+    font-size: 11px;
   }
 
   .bs-host #btn-clean {
-    width: 40px;
+    width: 36px;
     height: 40px;
   }
 
   .bs-host .bs-exit-btn {
     min-height: 40px;
     height: 40px;
-    padding: 0 10px;
-    font-size: 11.5px;
+    padding: 0 7px;
+    gap: 4px;
+    font-size: 11px;
+  }
+
+  .bs-host .bs-exit-btn svg {
+    width: 14px;
+    height: 14px;
   }
 
   .bs-host #alert-pill {
@@ -827,11 +842,12 @@
     font-size: 10.5px;
   }
 
+  .bs-host #btn-music,
   .bs-host #btn-sfx,
   .bs-host #btn-debris,
   .bs-host .bs-exit-btn {
-    padding: 0 8px;
-    font-size: 11px;
+    padding: 0 6px;
+    font-size: 10.5px;
   }
 }
 

@@ -23,6 +23,11 @@ ALLOWED_ORIGINS = "https://*.lyjw.workers.dev"
 binding = "LAG"
 id = "00000000000000000000000000000001"
 
+[[r2_buckets]]
+binding = "BEATSABER_PACKS"
+bucket_name = "lyjw-beatsaber"
+preview_bucket_name = "lyjw-beatsaber-test"
+
 # 本地空库；归档写入照样被 historyArchive 的闸门挡住，只给读归档的端点用。
 [[d1_databases]]
 binding = "HISTORY"

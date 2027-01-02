@@ -34,6 +34,7 @@
 | --- | --- | --- |
 | GET | `/ws?visible=1\|0` | 浏览器接收事件推送的 WebSocket，页面开着就一直挂着；切可见性时发 `visible` / `hidden`；使用 `ALLOWED_ORIGINS` 校验来源 |
 | GET（`Upgrade: websocket`） | `/api/beatsaber/live` | Beat Saber 只读观战流。来源必须匹配 `ALLOWED_ORIGINS`，不接受查询参数。连接和晚加入时的追帧见下文「Beat Saber 观战」 |
+| GET | `/api/beatsaber/packs/<32 位令牌>` | 当前活跃 Beat Saber 曲目的短时地图包（`application/zip`，`Cache-Control: private, no-store`）。拒绝查询参数与非法外部 Origin；向 `BeatSaberRoom` 验活后由普通 Worker 流式读 `BEATSABER_PACKS` |
 | GET | `/count` | `{ ok, connections, online }`：开着的页面数与此刻可见的页面数 |
 | POST | `/api/chat` | 经 `AI_SERVICE` 转发首页对话，见 [AI Worker](../ai/README.md#首页对话) |
 | POST | `/mcp` | 经 `AI_SERVICE` 转发公开 MCP，见 [AI Worker](../ai/README.md#mcp) |
@@ -408,7 +409,7 @@ StateHub 的三条用一次 `publicRead` 批量读，键取各 mirror 的 `key`�
 
 `wrangler.toml` 中配置公开变量 `STORAGE_PREFIX`、`ALLOWED_ORIGINS`（响应里的图片地址是 `/img/<对象键>` 同源路径，Worker 不配交付域，
 回源 R2 由 site Worker 的 `/img` 路由和 ESA 负责，见根 README「图片」；上报器直传图片那个桶的 HEAD 在上报入口），
-以及 `LIVE_PUSH`、`STATE` 与 `BEAT_SABER`（`BeatSaberRoom`，`apac`，承载 Beat Saber 一源多观众实时流）三个 Durable Object 绑定（迁移只追加新 tag，不改旧的）。`LAG` KV 绑定见 `shared/lag.ts`，这里只读（唯一例外是 cron 写断流检测的翻转状态 `freshness-watch:v1`，见「断流告警」）；`HISTORY` 是长期归档用的 D1 库 `lyjwpage-history`（这里写 Pulse 事实表，收下奖杯信封后写 `trophies`；限额两张表也在这里经归档写，其余上报的那几张表由上报入口写，站点部署由采集 Worker 写，见上文「长期归档（D1）」），
+以及 `LIVE_PUSH`、`STATE` 与 `BEAT_SABER`（`BeatSaberRoom`，`apac`，承载 Beat Saber 一源多观众实时流）三个 Durable Object 绑定（迁移只追加新 tag，不改旧的）。`BEATSABER_PACKS` 绑定私有 R2 桶 `lyjw-beatsaber`（仅生产配置，Preview 不绑生产桶），供当前曲目短时路径流式只读。`LAG` KV 绑定见 `shared/lag.ts`，这里只读（唯一例外是 cron 写断流检测的翻转状态 `freshness-watch:v1`，见「断流告警」）；`HISTORY` 是长期归档用的 D1 库 `lyjwpage-history`（这里写 Pulse 事实表，收下奖杯信封后写 `trophies`；限额两张表也在这里经归档写，其余上报的那几张表由上报入口写，站点部署由采集 Worker 写，见上文「长期归档（D1）」），
 几乎只增不删（活动桶按权威范围替换），公开读路径不读它，建表只在 `migrations/` 里，部署带这个绑定的版本**之前**先手动应用一次
 （命令见 [长期归档](../../docs/state-storage.md#长期归档d1)，Workers Builds 不跑迁移），
 边界与回滚见 [Worker 数据后端与首屏缓存](../../docs/state-storage.md)。
@@ -603,4 +604,6 @@ WebSocket v2 的姿态批次有 28 字节小端包头，类型 1 表示实时帧
 
 打歌或暂停时，有封面的曲目会让 `QuestPlaying.largeImageUrl` 指向 `GET /api/beatsaber/cover/<32 位小写十六进制标识>`。标识由当前会话和封面共同决定。房间只在内存中保留这首歌的 JPEG，原图上限 96 KiB。换歌或退出后，旧地址在源站返回 404。回到菜单、没有图片或图片加载失败时使用站内[游戏封面](../../public/quest/beat-saber.webp)，图片来自 [Meta 的 Beat Saber 游戏状态图](https://www.oculus.com/rich_presence/image/2448060205267927/)。导出 Quest 卡片时，site 经 core 绑定读取同一张歌曲封面，读取中断或过期时内联游戏图。
 
-房间把前台、暂停、会话标识、歌名、难度、封面路径和退场重试时刻写入自己的 SQLite。休眠会释放谱面、判定、姿态和封面字节。仍在曲中时，房间请求头显重连并重新发送开曲信息。首页写入按顺序在后台执行，避免等候 StateHub 时阻塞姿态转发。
+统一曲库包走私有 R2 桶 `lyjw-beatsaber`（`BEATSABER_PACKS`，契约 `shared/beatsaber-packs.ts`）。开曲时若 `song.hash` 为 40 位十六进制且桶里已命中 `packs/<hash>.zip`（带 `workers/core/src/beatsaber-lifecycle.ts#PACK_HEAD_TIMEOUT_MS` 短超时保护），房间立即签发 32 位短时令牌并直接写入首次 `session_start` 的 `song.packUrl`（客户端上报的 `packUrl` 一律剥离）；未命中或超时则正常开局，待发布端上传完后发 `pack_ready` 再复查 R2 并向观众广播 `pack_ready` 与更新内存快照。观众访问 `GET /api/beatsaber/packs/<令牌>` 时，普通 Worker 先验方法、无查询串与来源（`workers/core/src/beatsaber-packs.ts#serveBeatSaberPackRequest`），再问房间内部路由 `/pack/<令牌>` 核对活跃态与宽限/静默护栏，通过后流式回源 R2 `.zip`（`Cache-Control: private, no-store`）。单曲结束、切歌、退后台或断流超窗后令牌立即清空失效；未绑定 `BEATSABER_PACKS`（如分支 Preview）时直接回 404 优雅降级。
+
+房间把前台、暂停、会话标识、歌名、难度、封面路径、当前曲目短时地图包令牌和退场重试时刻写入自己的 SQLite。休眠会释放谱面、判定、姿态和封面字节，但保留当前曲目短时地图包令牌并在重连重发同曲 `session_start` 时复用。仍在曲中时，房间请求头显重连并重新发送开曲信息。首页写入按顺序在后台执行，避免等候 StateHub 时阻塞姿态转发。

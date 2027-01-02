@@ -40,7 +40,9 @@
 | --- | --- | --- | --- |
 | `POST` | `ingest.homepage.lyjw.llc/api/ingest/<来源>` | Cloudflare Access service token（每个上报方一把、可授权多个来源，上报入口 Worker 再验 JWT 并按来源限权） | 上报入口校验、拆分；状态核心落库、触发广播与首页缓存失效（`quest` 走下方 WebSocket，无 HTTP POST） |
 | `GET`（`Upgrade: websocket`） | `ingest.homepage.lyjw.llc/api/ingest/quest` | Cloudflare Access service token（标准双头 `CF-Access-Client-Id` / `CF-Access-Client-Secret`，权限 `ingest:quest`） | Meta Quest Beat Saber 统一遥测上行通道，鉴权后经 `CORE.fetch` 直通私有 `StateCore.fetch` 与独立 DO `BeatSaberRoom` |
+| `GET`/`HEAD`/`PUT`/`POST`/`DELETE` | `ingest.homepage.lyjw.llc/api/ingest/quest/packs/*` | Cloudflare Access service token（权限 `ingest:quest`） | 私有曲库包 R2 桶 `lyjw-beatsaber` 的清单读取、查重、上传、下载、删除与 BeatSaver 边缘导入 |
 | `GET`（`Upgrade: websocket`） | `/api/beatsaber/live` | 公开只读，校验来源 | Beat Saber 观众从 `BeatSaberRoom` 接收当前对局与动作 |
+| `GET` | `/api/beatsaber/packs/<令牌>` | 公开只读，校验来源且仅当前在播曲目有效 | 按房间签发的 32 位短时令牌流式下发当前曲目的标准 `.zip` 地图包（单曲结束或切歌即失效） |
 | `GET` | `/ws?visible=1\|0` | 来源校验（`ALLOWED_ORIGINS`） | 实时事件推送长连接，也是在线人数的来源：页面切到后台不断开，只发 `visible` / `hidden` |
 | `GET` | `/count` | 公开 | `{ connections, online }`：开着的页面（含后台）与此刻可见的页面 |
 | `GET` | `/api/status/<模块>` | 公开 | 状态列表或历史数据查询 |
@@ -337,6 +339,6 @@ payload: >-
 
 Quest 3 上的 BeatSaberLive 在 Beat Saber 进程内运行，只能观测这款游戏。它使用独立的 Access 服务令牌直连 [上报入口](../workers/ingress/README.md#quest-实时游戏状态)。应用切到前台或后台时发送 `presence`，在前台每 20 秒续报。进菜单仍算在玩，单曲暂停、恢复和结束由 `state` 单独通知。
 
-[公开观战流](../workers/core/README.md#beat-saber-观战) 与首页的 [Quest 游戏状态](../workers/core/README.md#quest-实时游戏状态) 分开。正在观战的人可以看到歌曲信息、头部和双手的动作、判定和舞台。打歌和暂停期间，现有 Quest 卡片显示歌曲封面、歌名与难度，回到菜单保留游戏时长。头显不传音乐。网页用谱面中的可视字段预先绘制方块、墙、炸弹、弧与灯光，按头显传来的实际判定和后挥补分更新成绩。
+[公开观战流](../workers/core/README.md#beat-saber-观战) 与首页的 [Quest 游戏状态](../workers/core/README.md#quest-实时游戏状态) 分开。正在观战的人可以看到歌曲信息、头部和双手的动作、判定和舞台。打歌和暂停期间，现有 Quest 卡片显示歌曲封面、歌名与难度，回到菜单保留游戏时长。自定义曲包通过私有 R2 桶 `lyjw-beatsaber` 与头显镜像同步；开局时房间签发仅当前会话有效的短时路径 `/api/beatsaber/packs/<令牌>`，观众浏览器按曲目哈希本地缓存复用 `.zip` 并解压还原自定义 Chroma 舞台与原曲音频（默认静音，点击 `Music` 后锁相播放；Safari/WebKit 懒加载 WASM Ogg 解码器兜底）。网页仍用头显内存谱面预先绘制方块、墙、炸弹、弧与灯光，按实际判定和后挥补分更新成绩。
 
 实验页 `/beatsaber` 不在首页或游戏卡片上提供入口。打开这条路径才会在光敏提示期间静默预取场景模块和五个模型。音效默认关闭。读完光敏性癫痫提示并选择继续后，浏览器才创建画布和观众连接。初始视角是第三人称，首次切换第一人称前需确认晕动提示。知道地址的访客可以直接打开，页面没有观众身份验证。
