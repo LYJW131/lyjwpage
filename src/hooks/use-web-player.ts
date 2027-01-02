@@ -160,6 +160,7 @@ export function useWebPlayerState(): WebPlayer {
 
   const engineRef = useRef<HiroPlayerEngine | null>(null);
   const enginePromiseRef = useRef<Promise<HiroPlayerEngine> | null>(null);
+  const unmountedRef = useRef(false);
   const itemRef = useRef<ListeningItem | null>(null);
   const activeItemRef = useRef<ListeningItem | null>(null);
   const activeRef = useRef(false);
@@ -295,6 +296,11 @@ export function useWebPlayerState(): WebPlayer {
             else if (action === "seek" && typeof seekMs === "number") actionRefs.current.onSeek(seekMs);
           },
         });
+        if (unmountedRef.current) {
+          engine.dispose();
+          enginePromiseRef.current = null;
+          throw new Error("Player unmounted");
+        }
         engineRef.current = engine;
         return engine;
       })
@@ -1021,12 +1027,15 @@ export function useWebPlayerState(): WebPlayer {
   }, [cancelSyncFollow, startSync]);
 
   useEffect(() => {
+    unmountedRef.current = false;
     return () => {
+      unmountedRef.current = true;
       syncingRef.current = false;
       syncGenerationRef.current += 1;
       clearSyncTimers();
       engineRef.current?.dispose();
       engineRef.current = null;
+      enginePromiseRef.current = null;
     };
   }, [clearSyncTimers]);
 

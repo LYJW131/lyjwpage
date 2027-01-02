@@ -157,6 +157,7 @@ test("resolveCatalogSongs 保留输入顺序与重复、携带 extend=extendedAs
               artistName: "B",
               albumName: "Bl",
               durationInMillis: 180_000,
+              playParams: { catalogId: "2200" },
               extendedAssetUrls: { enhancedHls: "https://cdn.example/22.m3u8" },
             },
           },
@@ -168,9 +169,9 @@ test("resolveCatalogSongs 保留输入顺序与重复、携带 extend=extendedAs
 
   const tracks = await resolveCatalogSongs(["22", "11", "22"], "cn");
   assert.deepEqual(tracks.map((t) => [t.id, t.name, t.storefront, t.enhancedHls]), [
-    ["22", "JP Song", "jp", "https://cdn.example/22.m3u8"],
+    ["2200", "JP Song", "jp", "https://cdn.example/22.m3u8"],
     ["11", "CN Song", "cn", "https://cdn.example/11.m3u8"],
-    ["22", "JP Song", "jp", "https://cdn.example/22.m3u8"],
+    ["2200", "JP Song", "jp", "https://cdn.example/22.m3u8"],
   ]);
 });
 

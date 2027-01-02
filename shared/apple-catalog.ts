@@ -229,7 +229,12 @@ export async function resolveCatalogSongs(
     const rows = Array.isArray(body?.data) ? body.data : [];
     for (const row of rows) {
       const parsed = parseRawTrack(row, sf);
-      if (parsed) resolved.set(parsed.id, parsed);
+      if (!parsed) continue;
+      resolved.set(parsed.id, parsed);
+      const rawId = typeof row.id === "string" ? row.id.trim() : "";
+      if (rawId && rawId !== parsed.id) {
+        resolved.set(rawId, parsed);
+      }
     }
     remaining = remaining.filter((id) => !resolved.has(id));
   }

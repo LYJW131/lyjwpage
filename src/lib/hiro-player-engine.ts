@@ -425,7 +425,7 @@ export class HiroPlayerEngine {
   ): Promise<KeyIV> {
     await this.ensureStatus(signal);
     const reqAdam = uri === PREFETCH_KEY ? "0" : adamId;
-    if (forceRefresh && uri !== PREFETCH_KEY) {
+    if (forceRefresh) {
       this.wrapper.invalidateKey(uri);
     }
     let fetched: { key: Uint8Array; iv: Uint8Array };

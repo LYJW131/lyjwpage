@@ -34,8 +34,11 @@ export async function resolveLyrics(songId: string, storefront?: string): Promis
 }
 
 async function loadLyrics(songId: string, sf: string): Promise<LyricsResult> {
-  const credentials = await readAppleMusicCredentials();
-  if (credentials.ok) {
+  const sameStorefront = sf === defaultStorefront();
+  const credentials = sameStorefront ? await readAppleMusicCredentials() : null;
+  let rejectedByUpstream = false;
+
+  if (credentials?.ok) {
     const token = await getWebToken();
     const headers = { "Media-User-Token": credentials.credentials.musicUserToken };
 
@@ -49,6 +52,10 @@ async function loadLyrics(songId: string, sf: string): Promise<LyricsResult> {
         );
       } catch (error) {
         if (error instanceof AppleUpstreamError && error.status === 404) continue;
+        if (error instanceof AppleUpstreamError && error.status === 403) {
+          rejectedByUpstream = true;
+          break;
+        }
         throw error;
       }
       const ttml = json?.data?.[0]?.attributes?.ttml;
@@ -56,10 +63,10 @@ async function loadLyrics(songId: string, sf: string): Promise<LyricsResult> {
       const { lines, songwriters } = parseLyricsTtml(ttml);
       if (lines.length) return { lines, songwriters };
     }
-    return NO_LYRICS;
+    if (!rejectedByUpstream) return NO_LYRICS;
   }
 
-  // 本地或订阅凭据缺失时退回 hiro-manager 的 /lyrics 端点；仍无可用后端时抛出避免写入负缓存。
+  // 非默认店面、本区凭据缺失或被拒时退回 hiro-manager 的 /lyrics 端点；仍无可用后端时抛出避免写入负缓存。
   const wrapperTtml = await readWrapperLyrics(songId, sf);
   if (wrapperTtml !== null) {
     if (!wrapperTtml.trim()) return NO_LYRICS;
@@ -67,8 +74,14 @@ async function loadLyrics(songId: string, sf: string): Promise<LyricsResult> {
     return lines.length ? { lines, songwriters } : NO_LYRICS;
   }
 
+  if (!sameStorefront) {
+    throw new AppleUpstreamError(`跨区歌词（${sf}）需要可用的 hiro-manager 后端`);
+  }
+  if (rejectedByUpstream) {
+    throw new AppleUpstreamError("Apple Music 歌词接口拒绝当前凭据且 hiro-manager 不可用", 403);
+  }
   throw new AppleUpstreamError(
-    credentials.reason === "storage-unreachable"
+    credentials && !credentials.ok && credentials.reason === "storage-unreachable"
       ? "读不到 Apple Music 凭据 —— Storage 连不上"
       : "没有 Mac 上报器推来的 Apple Music 凭据",
   );
