@@ -741,7 +741,7 @@ test('LiveStreamState handles pack_ready, applyPackChartData, zero-rewind audio 
   assert.equal(stream.chartData.events.length, 2);
   near(stream.songTimeOffset, 0.125);
 
-  // Seed pose frames 10.0s .. 11.0s so playhead starts at 10.4s.
+  // Seed pose frames 10.0s .. 11.0s so playhead starts at 10.65s (0.35s default lag).
   const frames: number[] = [];
   for (let t = 10.0; t <= 11.001; t += 0.05) {
     frames.push(t, 90, 0, 1.5, 0, 0, 0, 0, 1, -0.3, 1, 0.2, 0, 0, 0, 1, 0.3, 1, 0.2, 0, 0, 0, 1);
@@ -749,7 +749,7 @@ test('LiveStreamState handles pack_ready, applyPackChartData, zero-rewind audio 
   stream._appendRawFrames(frames, Math.floor(frames.length / 23));
   stream._maybeStartPlayhead();
   assert.equal(stream.hasPlayhead, true);
-  near(stream.playhead, 10.4, 0.01);
+  near(stream.playhead, 10.65, 0.01);
 
   // Mock audio engine to test lock-phase clock sync.
   let audioSongTime = 0;
@@ -774,11 +774,11 @@ test('LiveStreamState handles pack_ready, applyPackChartData, zero-rewind audio 
 
   stream.audioReady = true;
 
-  // Tick 1: starts audio ONCE at next + songTimeOffset (10.4 + 0.016 + 0.125 = 10.541).
+  // Tick 1: starts audio ONCE at next + songTimeOffset (10.65 + 0.016 + 0.125 = 10.791).
   wallMs += 16;
   const r1 = stream.advancePlayhead(wallMs, { enabled: true, engine: mockEngine });
   assert.equal(mockEngine.starts.length, 1);
-  near(mockEngine.starts[0], 10.4 + 0.016 + 0.125, 1e-4);
+  near(mockEngine.starts[0], 10.65 + 0.016 + 0.125, 1e-4);
   assert.equal(r1.jumped, false);
 
   // Tick 2: audio slightly behind next -> visual playhead NEVER rewinds (strictly monotonic!).

@@ -1,5 +1,26 @@
+export const ADAPTIVE_STABLE_DECAY_DELAY_SEC = 20;
+export const ADAPTIVE_DECAY_RATE_SEC_PER_SEC = 0.025;
+
 export function audioResumeMarginSec(targetLagSec) {
-  return Math.min(1.8, Math.max(0.35, targetLagSec * 0.75));
+  return Math.min(1.8, Math.max(0.24, targetLagSec * 0.75));
+}
+
+function maybeRelaxAdaptiveLag(state, nowMs, dt) {
+  if (
+    typeof state.baseTargetLagSec !== 'number' ||
+    state.targetLagSec <= state.baseTargetLagSec ||
+    state.audioWaitingForBuffer
+  ) {
+    return;
+  }
+  const stableSec =
+    state.lastUnderrunWallMs > 0 ? (nowMs - state.lastUnderrunWallMs) / 1000 : ADAPTIVE_STABLE_DECAY_DELAY_SEC;
+  if (stableSec >= ADAPTIVE_STABLE_DECAY_DELAY_SEC) {
+    state.targetLagSec = Math.max(
+      state.baseTargetLagSec,
+      state.targetLagSec - dt * ADAPTIVE_DECAY_RATE_SEC_PER_SEC,
+    );
+  }
 }
 
 export function advanceStreamPlayhead(state, nowMs, audioSync) {
@@ -90,8 +111,11 @@ export function advanceStreamPlayhead(state, nowMs, audioSync) {
         const monotonic = Math.max(state.playhead, syncedRaw);
         state.playhead = Math.min(maxSafeT, monotonic);
         if (audioT >= maxSafeT) {
+          state.recordBufferUnderrun?.(nowMs);
           state.audioWaitingForBuffer = true;
           engine.stop(0.025);
+        } else {
+          maybeRelaxAdaptiveLag(state, nowMs, dt);
         }
         return { dt, jumped: resynced || error > 0.25, still: false };
       }
@@ -105,7 +129,14 @@ export function advanceStreamPlayhead(state, nowMs, audioSync) {
     }
 
     const rate = drift > 0.14 ? 1.025 : drift < -0.14 ? 0.975 : 1.0;
-    state.playhead = Math.min(maxSafeT, state.playhead + dt * rate);
+    const intendedNext = state.playhead + dt * rate;
+    if (dt > 0 && state.frameCount >= 2 && intendedNext > maxSafeT + 0.005) {
+      state.playhead = maxSafeT;
+      state.recordBufferUnderrun?.(nowMs);
+      return { dt, jumped: false, still: state.playhead === maxSafeT };
+    }
+    state.playhead = Math.min(maxSafeT, intendedNext);
+    maybeRelaxAdaptiveLag(state, nowMs, dt);
     return { dt, jumped: false, still: false };
   }
 

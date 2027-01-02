@@ -15,7 +15,17 @@ import {
   resolveSocketUrl,
   validateCoverDataUrl,
 } from '@/components/beatsaber/scene/protocol.js';
-import { DEFAULT_TARGET_LAG_SEC, LiveStreamState, computeTargetLag } from '@/components/beatsaber/scene/stream.js';
+import {
+  DEFAULT_TARGET_LAG_SEC,
+  LiveStreamState,
+  MAX_ADAPTIVE_TARGET_LAG_SEC,
+  computeTargetLag,
+} from '@/components/beatsaber/scene/stream.js';
+import {
+  ADAPTIVE_DECAY_RATE_SEC_PER_SEC,
+  ADAPTIVE_STABLE_DECAY_DELAY_SEC,
+  audioResumeMarginSec,
+} from '@/components/beatsaber/scene/stream-clock.js';
 
 import { BeatSaberRenderer } from '@/components/beatsaber/scene/renderer.js';
 
@@ -281,7 +291,7 @@ test('beat clock, chart lookahead, Quest leftHanded coordinates, and real judgme
   assert.ok(postLayout.notes.includes(realHit));
 });
 
-test('LiveStreamState handles v2 WSS 0.6s buffering, catchup, reconnect, song switch, pause/end, and dispose', () => {
+test('LiveStreamState handles v2 WSS adaptive buffering, catchup, reconnect, song switch, pause/end, and dispose', () => {
   let wallMs = 10_000;
   let epochMs = 1_700_000_000_000;
   const sockets: MockWebSocket[] = [];
@@ -384,7 +394,7 @@ test('LiveStreamState handles v2 WSS 0.6s buffering, catchup, reconnect, song sw
   assert.equal(sessionResets, 1);
   assert.equal(appendedWalls.length, 1);
 
-  // Binary catchup (kind=2) spanning 4.0s .. 5.0s starts playhead at latest - 0.6s = 4.4s.
+  // Binary catchup (kind=2) spanning 4.0s .. 5.0s starts playhead at latest - 0.35s = 4.65s.
   const catchupFrames: number[] = [];
   for (let t = 4.0; t <= 5.001; t += 0.05) catchupFrames.push(...makePoseFrame(t));
   sockets[0].emit('message', {
@@ -398,7 +408,7 @@ test('LiveStreamState handles v2 WSS 0.6s buffering, catchup, reconnect, song sw
     }),
   });
   assert.equal(stream.hasPlayhead, true);
-  near(stream.playhead, 4.4, 0.02);
+  near(stream.playhead, 4.65, 0.02);
 
   // Duplicate live batch seq 11 is ignored after first ingestion.
   const batch11 = encodePoseBatch({
@@ -589,4 +599,80 @@ test('late viewers see the paused time or final result before receiving any pose
   }
   stream.dispose();
   assert.deepEqual(calls, [[50, 0, 120, null], [120, 0, 120, 391357]]);
+});
+
+test('adaptive target lag starts at 0.35s, widens to 0.6s on underrun, and decays back after sustained stability', () => {
+  assert.equal(DEFAULT_TARGET_LAG_SEC, 0.35);
+  assert.equal(MAX_ADAPTIVE_TARGET_LAG_SEC, 0.6);
+  near(audioResumeMarginSec(0.35), 0.2625, 1e-6);
+  near(audioResumeMarginSec(0.6), 0.45, 1e-6);
+
+  let wallMs = 10_000;
+  const stream = new LiveStreamState({ now: () => wallMs, epoch: () => wallMs });
+  stream.resetSession(makeSession({ sessionId: 'adaptive-visual' }));
+  stream.status = 'live';
+  assert.equal(stream.targetLagSec, 0.35);
+
+  const initial: number[] = [];
+  for (let t = 1.0; t <= 2.001; t += 0.05) initial.push(...makePoseFrame(t));
+  stream._appendRawFrames(initial, Math.floor(initial.length / 23));
+  stream._maybeStartPlayhead();
+  near(stream.playhead, 1.65, 0.01);
+
+  for (let i = 0; i < 8; i++) {
+    wallMs += 50;
+    stream.advancePlayhead(wallMs);
+  }
+  assert.equal(stream.targetLagSec, 0.6);
+
+  const nextEdge = () => {
+    const t = Number((stream.latestSongTime + 0.05).toFixed(3));
+    stream._appendRawFrames(makePoseFrame(t), 1);
+  };
+  for (let i = 0; i < 20; i++) nextEdge();
+
+  const stableStepsBeforeDecay = Math.floor((ADAPTIVE_STABLE_DECAY_DELAY_SEC * 1000) / 50) - 2;
+  for (let i = 0; i < stableStepsBeforeDecay; i++) {
+    nextEdge();
+    wallMs += 50;
+    stream.advancePlayhead(wallMs);
+  }
+  assert.equal(stream.targetLagSec, 0.6);
+
+  const decaySteps = Math.ceil(((0.6 - 0.35) / ADAPTIVE_DECAY_RATE_SEC_PER_SEC + 2) / 0.05);
+  for (let i = 0; i < decaySteps; i++) {
+    nextEdge();
+    wallMs += 50;
+    stream.advancePlayhead(wallMs);
+  }
+  near(stream.targetLagSec, 0.35, 1e-6);
+
+  stream.audioReady = true;
+  let audioSongTime = stream.playhead;
+  const mockEngine = {
+    playing: false,
+    startAt(sec: number) {
+      this.playing = true;
+      audioSongTime = sec;
+    },
+    stop() {
+      this.playing = false;
+    },
+    getSongTime() {
+      return audioSongTime;
+    },
+  };
+  wallMs += 16;
+  stream.advancePlayhead(wallMs, { enabled: true, engine: mockEngine });
+  assert.equal(mockEngine.playing, true);
+
+  audioSongTime = stream.latestSongTime + 0.1;
+  wallMs += 16;
+  stream.advancePlayhead(wallMs, { enabled: true, engine: mockEngine });
+  assert.equal(stream.audioWaitingForBuffer, true);
+  assert.equal(stream.targetLagSec, 0.6);
+
+  stream.resetSession(makeSession({ sessionId: 'adaptive-fresh' }));
+  assert.equal(stream.targetLagSec, 0.35);
+  stream.dispose();
 });
