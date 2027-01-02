@@ -4,16 +4,17 @@ import { MemoryKv } from "@shared/testing/memory-kv";
 import { type CollectorJobOutcome, type CollectorRpc } from "@shared/collector";
 import type { HistoryDb, HistoryStatement } from "@shared/history-ingest";
 import { type CoreCommand } from "@shared/ingest/prepare";
-import type { CommitReply, StateCoreRpc } from "@shared/state-core";
+import type { CommitReply } from "@shared/state-core";
 import type { EnrichmentFollowUp } from "@shared/track-enrichment";
 
 import { DEV_ACCESS_ISSUER } from "../access-auth";
-import type { Env } from "../env";
+import type { CoreBinding, Env } from "../env";
 import { handleRequest } from "../worker";
 
 const AUD = "local-dev";
 export const ALL = "all.access";
 export const MAC_ONLY = "mac-only.access";
+export const QUEST_ONLY = "quest-only.access";
 export const MAC_OTLP = "mac-otlp-client.access";
 export const OMARCHY = "omarchy-client.access";
 export const DEPLOYER = "github-actions.access";
@@ -42,6 +43,7 @@ async function jwt(clientId: string): Promise<string> {
 type Calls = {
   ready: number;
   commits: CoreCommand[];
+  coreFetches: Request[];
   revalidated: string[][];
   broadcasts: number;
   refreshed: string[][];
@@ -53,17 +55,22 @@ type Calls = {
 
 type Setup = {
   reply?: (command: CoreCommand) => CommitReply | Promise<CommitReply>;
+  coreFetch?: (request: Request) => Response | Promise<Response>;
   refresh?: CollectorRpc["refresh"];
   enrichTrack?: CollectorRpc["enrichTrack"];
   collector?: boolean;
 };
 
 export function world(setup: Setup = {}) {
-  const calls: Calls = { ready: 0, commits: [], revalidated: [], broadcasts: 0, refreshed: [], heads: [], archived: [], enriched: [], followUps: [] };
+  const calls: Calls = { ready: 0, commits: [], coreFetches: [], revalidated: [], broadcasts: 0, refreshed: [], heads: [], archived: [], enriched: [], followUps: [] };
   const lag = new MemoryKv();
   const credentials = new MemoryKv();
-  const core: StateCoreRpc = {
+  const core: CoreBinding = {
     ready: async () => { calls.ready += 1; return true; },
+    fetch: async (request) => {
+      calls.coreFetches.push(request);
+      return setup.coreFetch ? setup.coreFetch(request) : new Response(null, { status: 200 });
+    },
     commitIngest: async (command) => {
       assert.deepEqual(structuredClone(command), command);
       calls.commits.push(command);
@@ -110,6 +117,7 @@ export function world(setup: Setup = {}) {
     ACCESS_CLIENTS: {
       [ALL]: [...SOURCES.map((source) => `ingest:${source}`), "ingest:agents-otlp"],
       [MAC_ONLY]: ["ingest:mac"],
+      [QUEST_ONLY]: ["ingest:quest"],
       [MAC_OTLP]: ["ingest:mac", "ingest:mac-otlp"],
       [OMARCHY]: ["ingest:omarchy", "ingest:omarchy-otlp"],
       [DEPLOYER]: ["internal:site-deployed", "internal:collector-refresh"],

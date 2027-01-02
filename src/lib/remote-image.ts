@@ -1,8 +1,7 @@
 import { ImagePolicyError, allowedImageHost, fetchImageUpstream, parseImageSource, readImageBytes } from "@/lib/image-proxy";
 
-// 卡片内联比公开的 /image 代理多认 Quest 封面（Discord 应用素材 CDN、Discord 外链代理、Oculus 及其 CDN）；
-// Discord 外链代理能转任意地址，不能进 /image 的白名单。
-const CARD_EXACT_HOSTS = new Set(["cdn.discordapp.com", "media.discordapp.net", "www.oculus.com"]);
+// 卡片内联比公开的 /image 代理多认 Quest 封面（Oculus 及其 CDN）：公开 /image 代理不替任意外部请求跟 Meta 跳转链。
+const CARD_EXACT_HOSTS = new Set(["www.oculus.com"]);
 
 export function allowedCardImageHost(hostname: string): boolean {
   const host = hostname.toLowerCase();

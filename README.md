@@ -159,7 +159,7 @@
   <img src="docs/diagrams/architecture-zh-light.svg" alt="系统架构图：采集端带 Access token 上报到 ingress Worker，collector Worker 每分钟拉外部服务，两者写入 core Worker 的 Durable Object、KV 与 D1，图片进 R2；site Worker 直读 KV、经 Service Binding 读 core，渲染 lyjw.me，中国大陆经阿里云 ESA；对话、MCP 与访客构建交给 AI Worker" width="100%">
 </picture>
 
-- **采集端**跑在数据产生的地方：Mac、iPhone、NAS、Linux 上报器、Home Assistant、Claude Code 云端遥测；外部服务（Apple Music、GitHub、Cloudflare、PageSpeed）由采集 Worker 定时拉取。
+- **采集端**跑在数据产生的地方：Mac、iPhone、NAS、Linux 上报器、Home Assistant、Meta Quest（Beat Saber 统一 WebSocket 遥测）、Claude Code 云端遥测；外部服务（Apple Music、GitHub、Cloudflare、PageSpeed）由采集 Worker 定时拉取。
 - **状态中枢**：上报入口 Worker 在 Cloudflare Access 之后验身份、校验，实时数据交给持有 Durable Objects 的 core Worker，可滞后数据写 KV，归档进 D1，图片进 R2。
 - **展示端**：site Worker 按卡读状态生成首页，之后由 WebSocket 推送与轮询追上；中国大陆入口经阿里云 ESA 加速。
 
@@ -215,9 +215,8 @@ Mac 端采集器 [MacTelemetryHub](https://github.com/LYJW131/MacTelemetryHub) �
 
 ## 进一步了解
 
-- [遥测与实时状态子系统](./docs/telemetry-subsystems.md)：各数据源的接入方式与协议
+- [遥测与实时状态子系统](./docs/telemetry-subsystems.md)：各数据源的接入方式与协议（含 Meta Quest Beat Saber 统一 WebSocket 遥测与独立 `/beatsaber` 只读观战实验页，无主页入口）
 - [Worker 数据后端与首屏缓存](./docs/state-storage.md)：存储分层、公开数据边界与缓存失效
 - [lyjwpage iOS App](./apps/ios/README.md)：原生客户端与 iPhone 端上报器
-- [Discord Gateway 上报器](./reporters/discord-reporter/README.md)：Quest 游戏实时数据
 - [Omarchy 上报器](./reporters/omarchy-reporter/README.md)：Linux 桌面前台应用（站点暂不展示）
 - [文档索引](./docs/README.md)

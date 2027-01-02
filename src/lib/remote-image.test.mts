@@ -1,8 +1,12 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
+import { inlineQuestCover } from "@/app/cards/inline-images";
+import type { SiteServices } from "@/server/site-context";
+import type { QuestNow } from "@shared/quest";
+import type { StatusResponse } from "@shared/types";
 import { ImagePolicyError, ImageUpstreamError, parseImageSource } from "./image-proxy.ts";
-import { remoteImageDataUri } from "./remote-image.ts";
+import { allowedCardImageHost, remoteImageDataUri } from "./remote-image.ts";
 
 const png = new Uint8Array([137, 80, 78, 71]);
 const ALLOWED = "https://psn-rsc.prod.dl.playstation.net/a.png";
@@ -51,16 +55,26 @@ test("远程内联：重定向出白名单、超大响应都拒绝", async () =>
   await assert.rejects(remoteImageDataUri(ALLOWED, streamed.impl), ImageUpstreamError);
 });
 
-test("远程内联：PSN 带尺寸图床与 Quest 封面链可内联，公开 /image 代理不认 Quest 封面链", async () => {
+test("远程内联：PSN 带尺寸图床与 Oculus Quest 封面链可内联，Discord 域名与公开 /image 代理均拒绝", async () => {
   for (const src of [
     "https://image.api.playstation.com/x.png?w=224&h=224",
     "https://psnobj.prod.dl.playstation.net/x.png",
-    "https://cdn.discordapp.com/app-assets/123/cover.png?size=256",
   ]) {
     const { impl } = recordingFetch(() => new Response(png, { headers: { "Content-Type": "image/png" } }));
     assert.match(await remoteImageDataUri(src, impl), /^data:image\/png;base64,/, src);
   }
-  const quest = "https://www.oculus.com/rich_presence/image/1/";
+  const discordBlocked = [
+    "https://cdn.discordapp.com/app-assets/123/cover.png?size=256",
+    "https://media.discordapp.net/external/a/https/www.oculus.com/rich_presence/image/2448060205267927/",
+  ];
+  const { calls: blockedCalls, impl: blockedFetch } = recordingFetch(() => new Response(png));
+  for (const src of discordBlocked) {
+    assert.equal(allowedCardImageHost(new URL(src).hostname), false, src);
+    await assert.rejects(remoteImageDataUri(src, blockedFetch), ImagePolicyError, src);
+  }
+  assert.deepEqual(blockedCalls, []);
+
+  const quest = "https://www.oculus.com/rich_presence/image/2448060205267927/";
   const hops = [
     new Response(null, { status: 302, headers: { Location: "https://scontent-ord5-1.oculuscdn.com/v/x.webp" } }),
     new Response(png, { headers: { "Content-Type": "image/webp" } }),
@@ -68,7 +82,67 @@ test("远程内联：PSN 带尺寸图床与 Quest 封面链可内联，公开 /i
   const chain = recordingFetch(() => hops.shift()!);
   assert.match(await remoteImageDataUri(quest, chain.impl), /^data:image\/webp;base64,/);
   assert.deepEqual(chain.calls, [quest, "https://scontent-ord5-1.oculuscdn.com/v/x.webp"]);
-  for (const src of ["https://media.discordapp.net/external/a/https/www.oculus.com/x", "https://cdn.discordapp.com/app-assets/123/cover.png", quest]) {
+
+  const badRedirect = recordingFetch(() => new Response(null, { status: 302, headers: { Location: "https://media.discordapp.net/x.webp" } }));
+  await assert.rejects(remoteImageDataUri(quest, badRedirect.impl), ImagePolicyError);
+  assert.deepEqual(badRedirect.calls, [quest]);
+
+  for (const src of [...discordBlocked, quest, "https://scontent-ord5-1.oculuscdn.com/v/x.webp"]) {
     assert.equal(parseImageSource(src), null, src);
   }
+});
+
+test("Quest 卡片封面内联：直取 Oculus 图床并保留失败回退，不再拆解 Discord 外链代理", async () => {
+  const questOf = (largeImageUrl: string | null): StatusResponse<QuestNow> => ({
+    ok: true,
+    data: {
+      available: true,
+      observedAt: 1,
+      receivedAt: 1,
+      playing: {
+        name: "Beat Saber",
+        platform: "meta_quest",
+        details: null,
+        state: null,
+        startedAt: null,
+        applicationId: null,
+        parentApplicationId: null,
+        largeImageUrl,
+      },
+    },
+  });
+  const makeSite = (respond: (src: string) => Promise<string | null>) => {
+    const calls: string[] = [];
+    const site = {
+      asset: async (src: string) => {
+        calls.push(src);
+        return respond(src);
+      },
+    } as unknown as SiteServices;
+    return { calls, site };
+  };
+
+  const oculusUrl = "https://www.oculus.com/rich_presence/image/2448060205267927/";
+  const okSite = makeSite(async () => "data:image/webp;base64,AA==");
+  const inlined = await inlineQuestCover(okSite.site, questOf(oculusUrl));
+  assert.deepEqual(okSite.calls, [oculusUrl]);
+  assert.equal(inlined.ok && inlined.data.playing?.largeImageUrl, "data:image/webp;base64,AA==");
+
+  const fallbackSite = makeSite(async () => null);
+  const failedOculus = await inlineQuestCover(fallbackSite.site, questOf(oculusUrl));
+  assert.deepEqual(fallbackSite.calls, [oculusUrl]);
+  assert.equal(failedOculus.ok && failedOculus.data.playing?.largeImageUrl, null);
+
+  const discordProxyUrl = "https://media.discordapp.net/external/abc/https/www.oculus.com/rich_presence/image/2448060205267927/";
+  const noRetrySite = makeSite(async () => null);
+  const failedDiscord = await inlineQuestCover(noRetrySite.site, questOf(discordProxyUrl));
+  assert.deepEqual(noRetrySite.calls, [discordProxyUrl]);
+  assert.equal(failedDiscord.ok && failedDiscord.data.playing?.largeImageUrl, null);
+
+  const untouchedSite = makeSite(async () => "data:image/webp;base64,AA==");
+  const emptyCover = questOf(null);
+  assert.equal(await inlineQuestCover(untouchedSite.site, emptyCover), emptyCover);
+  const unavailable: StatusResponse<QuestNow> = { ok: false, error: "offline" };
+  assert.equal(await inlineQuestCover(untouchedSite.site, unavailable), unavailable);
+  assert.deepEqual(untouchedSite.calls, []);
 });

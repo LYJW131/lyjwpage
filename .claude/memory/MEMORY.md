@@ -53,6 +53,7 @@
 ## Decisions and state
 - Aoko summon easter egg live (dark, wide desktop, Konami code); code `src/components/space-backdrop/aoko*`; art production in private repo LYJW131/character-art (#738), sync `characters/aoko/coords.json` when shader lights change.
 - PS5 in-game card live (#743).
+- Quest reports Beat Saber directly via WSS. Keep the spectator route isolated from the home page and confirm before starting the scene or switching to first person. See [telemetry subsystems](../../docs/telemetry-subsystems.md#15-meta-quest-与-beat-saber-实时遥测与观战).
 - `/mcp` public-only (#778); private data only via lyjwhub plugin → core `PrivateHistory`: [[private-data-inventory]].
 - Limits history reads StateHub DO; D1 archive-only (#742).
 - **Reset cards** live (#802, #806): lyjw states counts in chat → thread POSTs them; per-card expiry tracked: [[reset-card-counts]].

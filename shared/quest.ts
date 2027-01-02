@@ -16,12 +16,10 @@ export type QuestPlaying = {
 export type QuestPresence = {
   observedAt: number;
   receivedAt: number;
-  discordStatus: "online" | "idle" | "dnd" | "offline";
   playing: QuestPlaying | null;
 };
 
-// discordStatus 只在上报与存储里：它是 Discord 账号的在线状态，不是 Quest 本身，公开的 QuestNow 不带。
-export type QuestNow = Omit<QuestPresence, "discordStatus"> & { available: boolean };
+export type QuestNow = QuestPresence & { available: boolean };
 
 export const questMirror = mirrorKey<QuestPresence>(["quest", "presence"]);
 

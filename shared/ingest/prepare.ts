@@ -10,7 +10,7 @@ import { preparePlaystationReport, type PreparedPlaystationReport } from "./play
 import type { ImageBucket } from "./r2-assets";
 import { prepareServerReport, type PreparedServerReport } from "./server";
 import { prepareOmarchyReport, type PreparedOmarchyReport } from "./omarchy";
-import { prepareQuestReport, type PreparedQuestReport } from "./quest";
+import type { PreparedQuestReport } from "./quest";
 import { prepareTelemetryEnvelope, type PreparedTelemetryEnvelope } from "./telemetry";
 
 
@@ -33,7 +33,7 @@ export type PreparedIngest = WithReporter<
 export type CoreCommand = Exclude<PreparedIngest, { source: "server" }>;
 
 export const INGEST_SOURCES = new Set([
-  "mac", "iphone", "homepod", "emby", "playstation", "server", "agents", "quest", "omarchy",
+  "mac", "iphone", "homepod", "emby", "playstation", "server", "agents", "omarchy",
 ]);
 
 const NO_IMAGES: ImageBucket = { head: async () => null };
@@ -50,7 +50,6 @@ export async function prepareIngest(
     case "homepod": return prepareHomePodEvent(raw, receivedAt);
     case "emby": return prepareEmbyReport(raw, receivedAt, images);
     case "playstation": return preparePlaystationReport(raw, receivedAt);
-    case "quest": return prepareQuestReport(raw, receivedAt);
     case "omarchy": return prepareOmarchyReport(raw, receivedAt, images);
     case "server": return { ...prepareServerReport(raw, receivedAt), reporter: reporterBlockOf(raw) };
     case "agents": return { ...prepareAgentLimits(raw, receivedAt), reporter: reporterBlockOf(raw) };

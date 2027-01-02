@@ -16,17 +16,10 @@ function originalSource(src: string, width: number): [string, number] {
   return [params.get("url") ?? src, width || Number(params.get("w") ?? 0)];
 }
 
-// Discord 的外链代理把原图地址写在路径里（/external/<签名>/https/<原地址>）；代理拒绝 Worker 时退回原地址，只认 Meta 自家的 Quest 封面。
-const discordExternalOrigin = (url: string) => {
-  const path = /^https:\/\/media\.discordapp\.net\/external\/[^/]+\/https\/(www\.oculus\.com\/.+)$/.exec(url)?.[1];
-  return path ? `https://${path}` : null;
-};
-
 export async function inlineQuestCover(site: SiteServices, quest: StatusResponse<QuestNow>): Promise<StatusResponse<QuestNow>> {
   const playing = quest.ok ? quest.data.playing : null;
   if (!quest.ok || !playing?.largeImageUrl) return quest;
-  const origin = discordExternalOrigin(playing.largeImageUrl);
-  const cover = (await site.asset(playing.largeImageUrl)) ?? (origin ? await site.asset(origin) : null);
+  const cover = await site.asset(playing.largeImageUrl);
   return { ...quest, data: { ...quest.data, playing: { ...playing, largeImageUrl: cover } } };
 }
 

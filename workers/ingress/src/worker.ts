@@ -20,6 +20,7 @@ import { commitLagIngest } from "./lag-ingest";
 
 
 const INGEST_PREFIX = "/api/ingest/";
+const QUEST_INGEST_PATH = "/api/ingest/quest";
 const OTLP_INGEST_PATH = "/api/ingest/agents/otlp";
 // 一个 OTLP 入口，按凭据持有的权限分来源：云端环境的 token 记 agents-otlp，Mac 的记 mac-otlp，Omarchy 的记 omarchy-otlp。
 // 不看 payload 里的 os.type 或资源属性，那是客户端自报的。
@@ -49,6 +50,10 @@ export async function handleRequest(request: Request, env: Env, ctx: ExecutionCo
   if (url.pathname === COLLECTOR_REFRESH_PATH) {
     if (previewWorkerEnabled()) return new Response("Not found", { status: 404 });
     return handleCollectorRefresh(request, env, ctx, url.searchParams.getAll("job"));
+  }
+
+  if (url.pathname === QUEST_INGEST_PATH) {
+    return handleQuestSocket(request, env);
   }
 
   if (url.pathname === OTLP_INGEST_PATH) {
@@ -85,6 +90,22 @@ function parseBody(raw: string): unknown {
   } catch {
     throw new Error("请求体不是合法 JSON");
   }
+}
+
+// 原始客户端头（含 Access 凭据、Origin、Cookie）与 query 一律不向下游转发，仅传升级必需的 Upgrade 头。
+async function handleQuestSocket(request: Request, env: Env): Promise<Response> {
+  if (previewWorkerEnabled()) {
+    return jsonResponse({ ok: false, error: "预览 Worker 不接收上报" }, { status: 403 });
+  }
+  if (request.method !== "GET") {
+    return jsonResponse({ ok: false, error: "只接受 GET" }, { status: 405 });
+  }
+  const auth = await authorize(request, env, "ingest:quest");
+  if (!auth.ok) return jsonResponse({ ok: false, error: auth.error }, { status: auth.status });
+  if (request.headers.get("Upgrade")?.trim().toLowerCase() !== "websocket") {
+    return jsonResponse({ ok: false, error: "需要 WebSocket 升级" }, { status: 426 });
+  }
+  return env.CORE.fetch(new Request("https://core/quest", { headers: { Upgrade: "websocket" } }));
 }
 
 async function handleIngest(

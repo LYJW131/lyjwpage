@@ -22,6 +22,7 @@
 12. [落地节点监控与调频](#12-落地节点监控与调频)
 13. [PWA 与边缘缓存规则](#13-pwa-与边缘缓存规则)
 14. [跨域活动脉搏（Pulse）](#14-跨域活动脉搏pulse)
+15. [Meta Quest 与 Beat Saber 实时遥测与观战](#15-meta-quest-与-beat-saber-实时遥测与观战)
 
 ---
 
@@ -37,7 +38,9 @@
 
 | 方法 | 路径 | 鉴权 | 作用 |
 | --- | --- | --- | --- |
-| `POST` | `ingest.homepage.lyjw.llc/api/ingest/<来源>` | Cloudflare Access service token（每个上报方一把、可授权多个来源，上报入口 Worker 再验 JWT 并按来源限权） | 上报入口校验、拆分；状态核心落库、触发广播与首页缓存失效 |
+| `POST` | `ingest.homepage.lyjw.llc/api/ingest/<来源>` | Cloudflare Access service token（每个上报方一把、可授权多个来源，上报入口 Worker 再验 JWT 并按来源限权） | 上报入口校验、拆分；状态核心落库、触发广播与首页缓存失效（`quest` 走下方 WebSocket，无 HTTP POST） |
+| `GET`（`Upgrade: websocket`） | `ingest.homepage.lyjw.llc/api/ingest/quest` | Cloudflare Access service token（标准双头 `CF-Access-Client-Id` / `CF-Access-Client-Secret`，权限 `ingest:quest`） | Meta Quest Beat Saber 统一遥测上行通道，鉴权后经 `CORE.fetch` 直通私有 `StateCore.fetch` 与独立 DO `BeatSaberRoom` |
+| `GET`（`Upgrade: websocket`） | `/api/beatsaber/live` | 公开只读，校验来源 | Beat Saber 观众从 `BeatSaberRoom` 接收当前对局与动作 |
 | `GET` | `/ws?visible=1\|0` | 来源校验（`ALLOWED_ORIGINS`） | 实时事件推送长连接，也是在线人数的来源：页面切到后台不断开，只发 `visible` / `hidden` |
 | `GET` | `/count` | 公开 | `{ connections, online }`：开着的页面（含后台）与此刻可见的页面 |
 | `GET` | `/api/status/<模块>` | 公开 | 状态列表或历史数据查询 |
@@ -329,3 +332,13 @@ payload: >-
   取桶规则见 `workers/core/src/pulse.ts#tokensLaneView`。
 - 充电存实测瓦数，身体活动存 HealthKit 五分钟桶的原始计数与已完成训练的区间。
 - 这些事实由 API 定时任务按归档水位写入 D1 的事实表（迁移 `0007_history_pulse.sql`；周期见 `workers/core/src/cron-heartbeat.ts#CRON_SCHEDULE`）。
+
+---
+
+## 15. Meta Quest 与 Beat Saber 实时遥测与观战
+
+Quest 3 上的 BeatSaberLive 在 Beat Saber 进程内运行，只能观测这款游戏。它使用独立的 Access 服务令牌直连 [上报入口](../workers/ingress/README.md#quest-实时游戏状态)。应用切到前台或后台时发送 `presence`，在前台每 20 秒续报。进菜单仍算在玩，单曲暂停、恢复和结束由 `state` 单独通知。
+
+[公开观战流](../workers/core/README.md#beat-saber-观战) 与首页的 [Quest 游戏状态](../workers/core/README.md#quest-实时游戏状态) 分开。正在观战的人可以看到歌曲信息、头部和双手的动作、判定和舞台。头显不传音乐。网页用谱面中的可视字段预先绘制方块、墙、炸弹、弧与灯光，按头显传来的实际判定和后挥补分更新成绩。
+
+实验页 `/beatsaber` 不在首页或游戏卡片上提供入口。打开这条路径才会预载场景模块。读完光敏性癫痫提示并选择继续后，浏览器才创建画布和观众连接。初始视角是第三人称，首次切换第一人称前需确认晕动提示。知道地址的访客可以直接打开，页面没有观众身份验证。

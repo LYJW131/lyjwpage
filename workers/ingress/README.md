@@ -22,6 +22,7 @@
 | 方法 | 路径 | Access 权限 | 用途 |
 | --- | --- | --- | --- |
 | POST | `/api/ingest/<来源>` | `ingest:<来源>` | 来源清单是 `shared/ingest/prepare.ts#INGEST_SOURCES` |
+| GET (WebSocket) | `/api/ingest/quest` | `ingest:quest` | Quest / Beat Saber 实时遥测与在玩状态升级直通 `StateCore.fetch`（`https://core/quest`），不转发任何客户端头或查询串 |
 | POST | `/api/ingest/agents/otlp` | `ingest:agents-otlp`、`ingest:mac-otlp` 或 `ingest:omarchy-otlp` | Claude Code 与 Devin CLI 的内置遥测（OTLP/HTTP JSON 指标，可 gzip），按权限分来源 |
 | POST | `/api/ingest/mac/otlp`、`/api/ingest/omarchy/otlp` | `ingest:mac-otlp` / `ingest:omarchy-otlp` | 那台机器上音乐播放器（Ringo）的播放事件（OTLP/HTTP 日志，protobuf 或 JSON，可 gzip），见下文「播放事件」 |
 | POST | `/api/ingest/agents/cards` | `ingest:agents-cards` | Claude 手上的重置卡张数，见下文「重置卡张数」 |
@@ -39,8 +40,10 @@
 | --- | --- | --- |
 | 202 | `{ ok: true, data }` | 整封收下。`data` 是状态核心各来源 commit 的回执（Mac 的 `desktopIconAvailable`、Emby 的 `missingImages`……），落地节点是 `{ id }` |
 | 200 | `{}` | 只在 OTLP 路由：成功时换成 exporter 要的 ExportMetricsServiceResponse；播放事件路由收 protobuf 时回空体、`Content-Type: application/x-protobuf`（空的 ExportLogsServiceResponse） |
+| 101 | WebSocket 升级直通 | 只在 `/api/ingest/quest`：`GET` + `Upgrade: websocket` + `ingest:quest` 鉴权通过后，由 `StateCore.fetch` 升级 |
 | 403 | `{ ok: false, error: "预览 Worker 不接收上报" }` | 预览版本（见「配置」） |
-| 405 | `{ ok: false, error: "只接受 POST" }` | 方法不对 |
+| 405 | `{ ok: false, error: "只接受 POST" }` / `"只接受 GET"` | 方法不对（`/api/ingest/quest` 仅接受 `GET`，旧 `POST` 返回 405） |
+| 426 | `{ ok: false, error: "需要 WebSocket 升级" }` | 只在 `/api/ingest/quest`：缺少或不是 `Upgrade: websocket` |
 | 404 | `{ ok: false, error: "没有这个上报来源：<来源>" }` | 来源不认识，在鉴权之前判 |
 | 401 / 403 / 503 | `{ ok: false, error }` | 没有合法的 Access JWT / 这把凭据不能写这个来源 / 暂时验不了 JWT |
 | 415 | `{ ok: false, error: "不支持的压缩：<编码>" }` | 只在 OTLP 路由：`Content-Encoding` 不是 `identity` / `gzip` |
@@ -273,7 +276,7 @@ node scripts/verify-core-worker.mjs
 
 ## Quest 实时游戏状态
 
-Discord Gateway 上报器只交 `meta_quest` 的 Playing 快照，入口 `/api/ingest/quest`，权限 `ingest:quest`。信封为 `{ version: 1, presence: { observedAt, discordStatus, playing } }`，收敛与字段约束见 `shared/ingest/quest.ts#prepareQuestReport`。没有游戏用 `playing: null`，未知 Gateway 状态不上报；Discord 资料、关联账号不采集。实时命令交 StateCore，查询与推送见 [core Worker](../core/README.md)。
+Quest 遥测统一走 `wss://ingest.homepage.lyjw.llc/api/ingest/quest`，权限 `ingest:quest`（标准 Access 双头 `CF-Access-Client-Id` / `CF-Access-Client-Secret` 经边缘签发 `Cf-Access-Jwt-Assertion`）。入口仅接受 `GET` + `Upgrade: websocket`（拒绝预览写入与旧 HTTP `POST`），鉴权通过后剥离所有客户端头与查询参数，构造仅含 `Upgrade: websocket` 的请求交给私有 `StateCore.fetch`（`https://core/quest`）。`shared/ingest/quest.ts#PreparedQuestReport` 仅保留给 `workers/core` 内部向 StateHub 提交 `shared/quest.ts#QuestPresence`，查询与推送见 [core Worker](../core/README.md)。
 
 ## Omarchy 前台应用
 

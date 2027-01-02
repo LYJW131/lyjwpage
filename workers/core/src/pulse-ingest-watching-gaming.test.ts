@@ -8,7 +8,8 @@ import { PLAYSTATION_STALE_MS } from "@shared/freshness";
 import { powerMirror } from "@shared/playstation-store";
 import { prepareEmbyReport } from "@shared/ingest/emby";
 import { preparePlaystationReport } from "@shared/ingest/playstation";
-import { prepareQuestReport } from "@shared/ingest/quest";
+import type { PreparedQuestReport } from "@shared/ingest/quest";
+import type { QuestPlaying } from "@shared/quest";
 import { commitPreparedQuestReport } from "@core/stores/quest";
 import { T0, closed, inRequest, open, withStorage } from "./testing/pulse-ingest-harness";
 
@@ -107,8 +108,12 @@ test("迟到的更旧 PlayStation 快照不倒灌在线状态、游玩列表和�
 
 test("游戏道合并 PlayStation 与 Quest：Quest 在玩时 PS 的在线截不断它，停玩后交还 PS", withStorage(async (storage) => {
   const ps = (at: number) => recordPlaystationReport({ version: 1, presence: { observedAt: at, online: true, availability: null, platform: "PS5", lastOnlineAt: null, playing: null } }, at);
-  const quest = (at: number, playing: unknown) => commitPreparedQuestReport(prepareQuestReport({ version: 1, presence: { observedAt: at, discordStatus: "online", playing } }, at));
-  const beatSaber = { name: "Beat Saber", platform: "meta_quest", applicationId: "123", startedAt: null };
+  const quest = (at: number, playing: QuestPlaying | null) =>
+    commitPreparedQuestReport({ source: "quest", receivedAt: at, presence: { observedAt: at, receivedAt: at, playing } } satisfies PreparedQuestReport);
+  const beatSaber: QuestPlaying = {
+    name: "Beat Saber", platform: "meta_quest", details: null, state: null,
+    startedAt: null, applicationId: "123", parentApplicationId: null, largeImageUrl: null,
+  };
   await inRequest(() => ps(T0));
   const start = T0 + 10 * 60_000;
   await inRequest(() => quest(start, beatSaber));

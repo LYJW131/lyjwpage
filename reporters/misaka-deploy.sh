@@ -3,7 +3,7 @@ set -eu
 
 service="${SSH_ORIGINAL_COMMAND:-}"
 case "$service" in
-  server-reporter | agents-reporter | discord-reporter) ;;
+  server-reporter | agents-reporter) ;;
   *)
     echo "refused: '$service' is not a deployable service" >&2
     exit 2
@@ -11,9 +11,6 @@ case "$service" in
 esac
 
 cd /opt/lyjwpage
-if [ "$service" = discord-reporter ]; then
-  cd discord-reporter
-fi
 
 # Actions 取消或超时后，强制命令启动的进程不会随 ssh 断开退出：等锁与 pull 都必须自带上限，否则一次卡住的 pull 会一直攥着锁。
 exec 9>/tmp/lyjwpage-deploy.lock

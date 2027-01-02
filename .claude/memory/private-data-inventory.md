@@ -7,7 +7,8 @@ metadata:
 
 Audit 2026-10-29 07:00 SGT (thread「盘点站点存了但没公开的数据」):
 - Since #742 no public endpoint reads D1 `lyjwpage-history`; limits history reads StateHub (`LIMIT_HOURS_TTL_MS`). D1 is kept forever, backup only.
-- Not public: D1 coding_observations (Mac foreground app history, since 2026-09-21), listening_plays (title/artist/album/source), watching/game sessions, charging samples/sessions with device names, workouts heart rate (stripped by `shared/workouts.ts#publicWorkout`), daily rings, usage per source×agent×model with cost, all-vendor limit snapshots, server_hours, site_deploys. DO: charger serial numbers, queue tracks, Quest discordStatus. KV CREDENTIALS Apple Music user token.
+- Not public: D1 coding_observations (Mac foreground app history, since 2026-09-21), listening_plays (title/artist/album/source), watching/game sessions, charging samples/sessions with device names, workouts heart rate (stripped by `shared/workouts.ts#publicWorkout`), daily rings, usage per source×agent×model with cost, all-vendor limit snapshots, server_hours, site_deploys. DO: charger serial numbers, queue tracks. KV CREDENTIALS Apple Music user token.
+- BeatSaberLive on Quest only observes Beat Saber. The public, read-only spectator stream exposes song metadata, head and controller poses and judgments for live viewing. Raw frames stay in room memory. Only game presence feeds the ordinary Quest mirror and Pulse history.
 - Chat transcripts 30 days (ChatLog), IP quota 60 s, build runs keep GitHub login/id 30 days.
 - Public more than expected: `watching/now` Emby client/device/media; `trophies?titleids=` incl. hidden trophy details; R2 `/img/<hash>` never deleted. lyjw has not decided whether to tighten.
 
