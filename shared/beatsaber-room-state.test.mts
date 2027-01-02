@@ -206,3 +206,47 @@ test("有限内存：位姿按时间与帧数双上限裁剪，序号去重窗�
   assert.deepEqual(after.walls, []);
   assert.equal(room.getBufferedPoseFrameCount(), 0);
 });
+
+test("startSession 剥离客户端伪造的 packUrl，setSessionPackUrl 更新快照并按需广播 pack_ready", () => {
+  const { room, json } = createRoom();
+  const t0 = 1_800_000_000_000;
+  const hash = "79afbc844dffbf8ed6a42ecbaef1963dad093221";
+  const token = "0123456789abcdef0123456789abcdef";
+  const validPackUrl = `/api/beatsaber/packs/${token}`;
+
+  const forged = makeSession("forged");
+  forged.song.hash = hash.toUpperCase();
+  forged.song.packUrl = validPackUrl;
+  room.startSession(forged, 100, t0);
+  assert.equal(room.getSession()?.song.packUrl, undefined);
+  assert.equal((json[0] as Extract<RoomBroadcastMessage, { type: "session_start" }>).data.session.song.packUrl, undefined);
+
+  // 非法 packUrl 或不匹配 sessionId 均被拒绝。
+  assert.equal(room.setSessionPackUrl("other", validPackUrl, t0 + 10), false);
+  assert.equal(room.setSessionPackUrl("forged", "https://evil.invalid/a.zip", t0 + 10), false);
+
+  assert.equal(room.setSessionPackUrl("forged", validPackUrl, t0 + 20), true);
+  assert.equal(room.getSnapshot(t0 + 25).session?.song.packUrl, validPackUrl);
+  assert.deepEqual(json.at(-1), {
+    type: "pack_ready",
+    data: { sessionId: "forged", hash, packUrl: validPackUrl, serverNowMs: t0 + 20 },
+  });
+
+  // 幂等重复设置同一 packUrl 不重复广播。
+  const msgCount = json.length;
+  assert.equal(room.setSessionPackUrl("forged", validPackUrl, t0 + 30), true);
+  assert.equal(json.length, msgCount);
+
+  // 服务端可信传入 trustedPackUrl 时，首次 session_start 直接携带。
+  const trusted = makeSession("trusted");
+  trusted.song.hash = hash;
+  room.startSession(trusted, 100, t0 + 40, { trustedPackUrl: validPackUrl });
+  assert.equal(room.getSnapshot(t0 + 40).session?.song.packUrl, validPackUrl);
+  assert.equal((json.at(-1) as Extract<RoomBroadcastMessage, { type: "session_start" }>).data.session.song.packUrl, validPackUrl);
+
+  // 清空 packUrl 仅更新内存不广播 pack_ready。
+  const beforeClear = json.length;
+  assert.equal(room.setSessionPackUrl("trusted", undefined, t0 + 50), true);
+  assert.equal(room.getSnapshot(t0 + 50).session?.song.packUrl, undefined);
+  assert.equal(json.length, beforeClear);
+});

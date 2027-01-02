@@ -181,6 +181,7 @@ export interface SessionStartPayload {
     jumpDistance: number;
     durationSec: number;
     cover?: string;
+    packUrl?: string;
   };
   environment: {
     environmentName: string;
@@ -256,6 +257,11 @@ export interface PresenceEventPayload {
   atMs?: number;
 }
 
+export interface PackReadyPayload {
+  sessionId: string;
+  hash: string;
+}
+
 export interface RoomTelemetryStats {
   transport: TransportMode;
   viewers: number;
@@ -287,6 +293,7 @@ export interface RoomSnapshot {
 export type IngestWsControlMessage =
   | { type: "presence"; data: PresenceEventPayload }
   | { type: "session_start"; data: SessionStartPayload }
+  | { type: "pack_ready"; data: PackReadyPayload }
   | { type: "notes"; data: MotionNotesPayload }
   | { type: "state"; data: StateEventPayload }
   | { type: "ping"; t: number };
@@ -296,6 +303,7 @@ export type ViewerWsControlMessage = { type: "ping"; t: number };
 export type RoomBroadcastMessage =
   | { type: "snapshot"; data: RoomSnapshot }
   | { type: "session_start"; data: { session: SessionStartPayload; stats: RoomTelemetryStats; serverNowMs: number } }
+  | { type: "pack_ready"; data: { sessionId: string; hash: string; packUrl: string; serverNowMs: number } }
   | { type: "notes"; data: { payload: MotionNotesPayload; stats: RoomTelemetryStats; serverNowMs: number } }
   | { type: "state"; data: { event: StateEventPayload; status: RoomStatus; stats: RoomTelemetryStats; serverNowMs: number } }
   | { type: "stats"; data: { stats: RoomTelemetryStats; serverNowMs: number } }

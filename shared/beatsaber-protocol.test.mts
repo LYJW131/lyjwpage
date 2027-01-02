@@ -123,6 +123,7 @@ test("session_start 兼容原版 v2 与扩展 chart/chromaPatch/cover，并剥�
       ...base.data.song,
       audioHash: "SHOULD_BE_STRIPPED",
       mapUrl: "/api/maps/local.zip",
+      packUrl: "/api/beatsaber/packs/0123456789abcdef0123456789abcdef",
       cover: VALID_JPEG_COVER,
       extraSecret: "nope",
     },
@@ -167,6 +168,7 @@ test("session_start 兼容原版 v2 与扩展 chart/chromaPatch/cover，并剥�
   const session = resRich.value.data;
   assert.equal("audioHash" in session.song, false);
   assert.equal("mapUrl" in session.song, false);
+  assert.equal("packUrl" in session.song, false);
   assert.equal("extraSecret" in session.song, false);
   assert.equal(session.song.artist, "YOASOBI");
   assert.equal(session.song.cover, VALID_JPEG_COVER);
@@ -313,4 +315,25 @@ test("notes 支持切面、挥动方向、最高分与墙，viewer 仅接受合�
   assert.equal(parseViewerControlMessage(JSON.stringify({ type: "presence", data: { active: false } })), null);
   assert.equal(parseViewerControlMessage(JSON.stringify({ type: "state", data: { sessionId: "s1", type: "end", songTime: 1, atMs: 1 } })), null);
   assert.equal(parseViewerControlMessage("x".repeat(2048)), null);
+});
+
+test("pack_ready 控制消息校验 sessionId 与 40 位 hex 并归一为小写", () => {
+  const hashUpper = "79AFBC844DFFBF8ED6A42ECBAEF1963DAD093221";
+  const ok = parseIngestControlMessage(JSON.stringify({
+    type: "pack_ready",
+    data: { sessionId: "sess-pack-1", hash: hashUpper },
+  }));
+  assert.equal(ok.ok, true);
+  if (ok.ok && ok.value.type === "pack_ready") {
+    assert.deepEqual(ok.value.data, { sessionId: "sess-pack-1", hash: hashUpper.toLowerCase() });
+  }
+
+  for (const bad of [
+    { sessionId: "", hash: hashUpper },
+    { sessionId: "../escape", hash: hashUpper },
+    { sessionId: "sess-1", hash: "not-a-sha1" },
+    { sessionId: "sess-1", hash: `${hashUpper}00` },
+  ]) {
+    assert.equal(parseIngestControlMessage(JSON.stringify({ type: "pack_ready", data: bad })).ok, false);
+  }
 });
