@@ -1,10 +1,57 @@
-import {
-  fetchDeveloperToken,
-  type MediaItem,
-  type MusicKitInstance,
-  type QueueOptions,
-} from "@/lib/musickit";
+import { workerUrl } from "@/lib/worker-url";
+import { CATALOG_PATH, PLAYER_KEY_PATH } from "@shared/apple-music-paths";
 import type { ListeningItem } from "@shared/types";
+
+// 客户端环境变量必须用完整字面量，构建替换不支持解构或动态取键。
+export const PLAYER_KEY_ENDPOINT = workerUrl(
+  process.env.PUBLIC_BACKEND_URL,
+  PLAYER_KEY_PATH,
+);
+
+const CATALOG_ENDPOINT = workerUrl(process.env.PUBLIC_BACKEND_URL, CATALOG_PATH);
+
+export const PLAYBACK_STATE = {
+  none: 0,
+  loading: 1,
+  playing: 2,
+  paused: 3,
+  stopped: 4,
+  ended: 5,
+  seeking: 6,
+  waiting: 8,
+  stalled: 9,
+} as const;
+
+export type AudioQualityTier = "aac" | "he-aac";
+
+export type AudioQualityInfo = {
+  tier: AudioQualityTier;
+  codec: string;
+  sampleRate: number;
+  bitDepth: number;
+  bitRate: number;
+  label: string;
+  detail: string;
+};
+
+export type PlayerTrack = {
+  id: string;
+  requestedId?: string;
+  name: string;
+  artistName: string;
+  albumName: string;
+  durationMs: number;
+  artworkUrl: string | null;
+  url: string | null;
+  hasLyrics: boolean;
+  storefront: string;
+  enhancedHls?: string | null;
+};
+
+export type PlayableSource =
+  | { kind: "album"; id: string; storefront: string }
+  | { kind: "playlist"; id: string; storefront: string }
+  | { kind: "song"; id: string; storefront: string };
 
 export const PLAYLIST_ROW_HEIGHT_PX = 32;
 export const PLAYLIST_PADDING_Y_PX = 12;
@@ -14,14 +61,14 @@ export const PLAYLIST_MAX_VISIBLE_ROWS = 7;
 export const PLAYLIST_MAX_HEIGHT_PX =
   PLAYLIST_MAX_VISIBLE_ROWS * PLAYLIST_ROW_HEIGHT_PX + PLAYLIST_EXTRA_HEIGHT_PX;
 
-const playlistCache = new Map<string, MediaItem[]>();
+const playlistCache = new Map<string, PlayerTrack[]>();
 
-export function getCachedPlaylist(id: string | null | undefined): MediaItem[] | undefined {
+export function getCachedPlaylist(id: string | null | undefined): PlayerTrack[] | undefined {
   if (!id) return undefined;
   return playlistCache.get(id);
 }
 
-export function setCachedPlaylist(id: string, items: MediaItem[]): void {
+export function setCachedPlaylist(id: string, items: PlayerTrack[]): void {
   if (!id || items.length === 0) return;
   playlistCache.set(id, items);
 }
@@ -44,99 +91,10 @@ export function snapPlaylistScrollTop(scrollTop: number, maxScroll: number): num
   return Math.min(maxScroll, Math.max(0, target));
 }
 
-export function hasPersistedMusicUserToken(): boolean {
-  if (typeof window === "undefined") return false;
-  try {
-    const storage = window.localStorage;
-    if (!storage) return false;
-    for (let i = 0; i < storage.length; i++) {
-      const key = storage.key(i);
-      if (!key) continue;
-      const lower = key.toLowerCase();
-      if (lower.startsWith("music.") || lower.includes("musickit") || lower.includes("usertoken")) {
-        const val = storage.getItem(key);
-        if (val && val.length > 20) {
-          return true;
-        }
-      }
-    }
-  } catch {
-  }
-  return false;
-}
-
-type AuthListener = () => void;
-const authListeners = new Set<AuthListener>();
-let authSnapshot: boolean | null = null;
-
-export function getMusicAuthSnapshot(): boolean {
-  if (authSnapshot !== null) return authSnapshot;
-  return hasPersistedMusicUserToken();
-}
-
-export function getMusicAuthServerSnapshot(): boolean {
-  return false;
-}
-
-export function setMusicAuthSnapshot(authorized: boolean): void {
-  if (authSnapshot === authorized) return;
-  authSnapshot = authorized;
-  for (const listener of authListeners) {
-    listener();
-  }
-}
-
-export function subscribeMusicAuth(listener: AuthListener): () => void {
-  authListeners.add(listener);
-  const onStorage = (e: StorageEvent) => {
-    if (e.key && (e.key.toLowerCase().startsWith("music.") || e.key.toLowerCase().includes("usertoken"))) {
-      setMusicAuthSnapshot(hasPersistedMusicUserToken());
-    }
-  };
-  if (typeof window !== "undefined") {
-    window.addEventListener("storage", onStorage);
-  }
-  return () => {
-    authListeners.delete(listener);
-    if (typeof window !== "undefined") {
-      window.removeEventListener("storage", onStorage);
-    }
-  };
-}
-
-export function resetMusicAuthStateForTesting(): void {
-  authSnapshot = null;
-  authListeners.clear();
-}
-
-export function queueOptionsFor(item: Pick<ListeningItem, "id" | "link">): QueueOptions | null {
-  if (!item.link) return null;
-
-  let parsed: URL;
-  try {
-    parsed = new URL(item.link);
-  } catch {
-    return null;
-  }
-
-  const segments = parsed.pathname.split("/").filter(Boolean);
-  const kind = segments.find(
-    (segment): segment is "album" | "playlist" | "station" =>
-      segment === "album" || segment === "playlist" || segment === "station",
-  );
-
-  if (kind) {
-    const id = item.id || segments[segments.length - 1];
-    return { [kind]: id };
-  }
-
-  return { url: item.link };
-}
-
-export function catalogTracksPathFor(
+export function parsePlayableSource(
   item: Pick<ListeningItem, "id" | "link">,
   defaultStorefront = "cn",
-): string | null {
+): PlayableSource | null {
   if (!item.link) return null;
 
   let parsed: URL;
@@ -150,102 +108,89 @@ export function catalogTracksPathFor(
   const kindIdx = segments.findIndex(
     (segment) =>
       segment === "album" ||
-      segment === "playlist" ||
       segment === "albums" ||
-      segment === "playlists",
+      segment === "playlist" ||
+      segment === "playlists" ||
+      segment === "song" ||
+      segment === "songs",
   );
   if (kindIdx < 0) return null;
 
-  let storefront = defaultStorefront;
-  if (kindIdx > 0 && /^[a-z]{2}(?:-[a-z]{2})?$/i.test(segments[0])) {
+  let storefront = defaultStorefront.toLowerCase();
+  if (kindIdx > 0 && /^[a-z]{2}$/i.test(segments[0])) {
     storefront = segments[0].toLowerCase();
   }
 
   const rawKind = segments[kindIdx].toLowerCase();
-  const kind = rawKind.startsWith("album") ? "albums" : "playlists";
-  const id = item.id || segments[segments.length - 1];
+  const kind: PlayableSource["kind"] = rawKind.startsWith("album")
+    ? "album"
+    : rawKind.startsWith("playlist")
+      ? "playlist"
+      : "song";
+
+  const fallbackId = segments[segments.length - 1] ?? "";
+  const id = kind === "song" ? fallbackId || item.id : item.id || fallbackId;
   if (!id) return null;
 
-  return `/v1/catalog/${storefront}/${kind}/${id}/tracks`;
+  return { kind, id, storefront };
+}
+
+export function isPlayableItem(item: Pick<ListeningItem, "id" | "link"> | null | undefined): boolean {
+  return Boolean(item && parsePlayableSource(item) !== null);
 }
 
 export async function fetchCatalogTracks(
   item: Pick<ListeningItem, "id" | "link">,
-  inst?: MusicKitInstance | null,
-): Promise<MediaItem[]> {
-  const path = catalogTracksPathFor(item, inst?.storefrontId);
-  if (!path) return [];
+): Promise<PlayerTrack[]> {
+  if (!CATALOG_ENDPOINT) return [];
+  const source = parsePlayableSource(item);
+  if (!source) return [];
 
-  if (inst?.api?.music) {
-    try {
-      const res = await inst.api.music(path);
-      const raw = res?.data;
-      const data =
-        raw && typeof raw === "object" && "data" in raw && Array.isArray(raw.data)
-          ? raw.data
-          : Array.isArray(raw)
-            ? raw
-            : null;
-      if (data && data.length > 0) {
-        return data as MediaItem[];
-      }
-    } catch {
-    }
+  const params =
+    source.kind === "song"
+      ? new URLSearchParams({ kind: "songs", ids: source.id, sf: source.storefront })
+      : new URLSearchParams({ kind: source.kind, id: source.id, sf: source.storefront });
+
+  const response = await fetch(`${CATALOG_ENDPOINT}?${params.toString()}`);
+  if (!response.ok) {
+    throw new Error(`Catalog returned ${response.status}`);
   }
-
-  try {
-    const token = await fetchDeveloperToken();
-    const res = await fetch(new URL(path, "https://api.music.apple.com"), {
-      headers: {
-        Authorization: `Bearer ${token.token}`,
-      },
-    });
-    if (res.ok) {
-      const body = (await res.json()) as { data?: MediaItem[] };
-      if (Array.isArray(body?.data)) {
-        return body.data;
-      }
-    }
-  } catch {
-  }
-
-  return [];
+  const body = (await response.json()) as { tracks?: PlayerTrack[] };
+  return Array.isArray(body.tracks) ? body.tracks : [];
 }
 
-type CatalogSong = {
-  attributes?: {
-    albumName?: string;
-    artistName?: string;
-    url?: string;
-    artwork?: { url?: string };
-  };
-  relationships?: { albums?: { data?: { id?: string }[] } };
-};
+export async function fetchCatalogSongs(
+  songIds: readonly string[],
+  storefront = "cn",
+): Promise<PlayerTrack[]> {
+  if (!CATALOG_ENDPOINT) return [];
+  const cleaned = songIds.filter((id) => /^\d{1,20}$/.test(id));
+  if (cleaned.length === 0) return [];
+  const params = new URLSearchParams({
+    kind: "songs",
+    ids: cleaned.slice(0, 50).join(","),
+    sf: storefront,
+  });
+  const response = await fetch(`${CATALOG_ENDPOINT}?${params.toString()}`);
+  if (!response.ok) {
+    throw new Error(`Catalog returned ${response.status}`);
+  }
+  const body = (await response.json()) as { tracks?: PlayerTrack[] };
+  return Array.isArray(body.tracks) ? body.tracks : [];
+}
 
 export async function fetchCatalogSongAlbum(
   songId: string,
   storefront = "cn",
 ): Promise<ListeningItem | null> {
-  const token = await fetchDeveloperToken();
-  const res = await fetch(
-    `https://api.music.apple.com/v1/catalog/${storefront}/songs/${encodeURIComponent(songId)}`,
-    { headers: { Authorization: `Bearer ${token.token}` } },
-  );
-  if (!res.ok) throw new Error(`Apple Music returned ${res.status}`);
-  const body = (await res.json()) as { data?: CatalogSong[] };
-  const song = body.data?.[0];
-  const albumId = song?.relationships?.albums?.data?.[0]?.id;
-  const link = song?.attributes?.url;
-  if (!albumId || !link) return null;
-  return {
-    id: albumId,
-    title: song.attributes?.albumName ?? "",
-    artist: song.attributes?.artistName ?? "",
-    artwork: song.attributes?.artwork?.url ?? null,
-    link,
-    palette: [],
-    durationMs: null,
-  };
+  if (!CATALOG_ENDPOINT) return null;
+  const params = new URLSearchParams({ kind: "song-album", id: songId, sf: storefront });
+  const response = await fetch(`${CATALOG_ENDPOINT}?${params.toString()}`);
+  if (!response.ok) {
+    throw new Error(`Catalog returned ${response.status}`);
+  }
+  const body = (await response.json()) as { album?: ListeningItem | null };
+  return body.album ?? null;
 }
 
 export function formatClock(milliseconds: number): string {
@@ -276,14 +221,4 @@ export function resolveVisibleQueue<T>(
     return [];
   }
   return queue;
-}
-
-export function filterUserQueueItems(inst: MusicKitInstance | null | undefined): MediaItem[] {
-  if (!inst?.queue) return [];
-  const queue = inst.queue;
-  if (Array.isArray(queue.userAddedItems) && queue.userAddedItems.length > 0) {
-    return queue.userAddedItems;
-  }
-  const items = queue.items ?? [];
-  return items.filter((item) => !item.isAutoplay);
 }

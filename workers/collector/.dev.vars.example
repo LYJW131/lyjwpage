@@ -4,7 +4,6 @@
 # SITE_WORKER_TAG=
 # SITE_ANALYTICS_SITES={"lyjw.me":"<site_tag>","lyjw131.com":"<site_tag>"}
 # PAGESPEED_API_KEY=
-# APPLE_MUSIC_PRIVATE_KEY=
-# APPLE_MUSIC_TEAM_ID=
-# APPLE_MUSIC_KEY_ID=
 # APPLE_MUSIC_OWNER_NAME=
+# 本地只读测试可填回环地址（生产走 HIRO_MANAGER Service Binding）：
+# HIRO_MANAGER_URL=http://127.0.0.1:18789

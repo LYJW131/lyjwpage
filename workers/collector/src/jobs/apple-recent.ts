@@ -4,6 +4,7 @@ import {
   resolveCredentials,
   type Credentials,
 } from "@shared/apple-music";
+import { AMP_API_ORIGIN } from "@shared/apple-web-token";
 import { readAppleMusicCredentials } from "@shared/apple-music-auth";
 import { cached, get, put } from "@shared/cache";
 import { enrichRecentlyPlayed } from "@shared/track-enrichment";
@@ -169,7 +170,7 @@ async function libraryPlaylistCover(id: string, credentials: Credentials): Promi
       (value) => (value ? LIBRARY_ARTWORK_TTL_MS : LIBRARY_ARTWORK_MISS_TTL_MS),
       async () => {
         const rows = await appleFetchList<CatalogPlaylistWithLibrary>(
-          `https://api.music.apple.com/v1/catalog/${appleStorefront()}/playlists/${id}?include=library`,
+          `${AMP_API_ORIGIN}/v1/catalog/${appleStorefront()}/playlists/${id}?include=library`,
           credentials,
         );
         for (const copy of rows[0]?.relationships?.library?.data ?? []) {
@@ -196,11 +197,11 @@ async function containerTracks(
   if (!href || !id) return { durationMs: 0, tracks: [] };
 
   return cached(`apple-music:container-tracks:v2:${id}`, CONTAINER_TTL_MS, async () => {
-    const [detail] = await appleFetchList<ContainerDetail>(`https://api.music.apple.com${href}?include=tracks`, credentials);
+    const [detail] = await appleFetchList<ContainerDetail>(`${AMP_API_ORIGIN}${href}?include=tracks`, credentials);
     let page = detail?.relationships?.tracks;
     const rows: AppleTrack[] = [...(page?.data ?? [])];
     for (let fetched = 1; fetched < MAX_TRACK_PAGES && page?.next; fetched += 1) {
-      page = await appleFetchRaw<TrackPage>(`https://api.music.apple.com${page.next}`, credentials);
+      page = await appleFetchRaw<TrackPage>(`${AMP_API_ORIGIN}${page.next}`, credentials);
       rows.push(...(page?.data ?? []));
     }
     return {
@@ -246,7 +247,7 @@ async function normalize(
 // 取曲目失败时 container 缺省，状态核心保留上一份；null 只表示最前那个资源没有可播的歌（电台）。
 export async function assemble(credentials: Credentials): Promise<{ items: ListeningItem[]; container?: PlayingContainer | null }> {
   const resources = await appleFetchList<AppleResource>(
-    `https://api.music.apple.com/v1/me/recent/played?limit=${RECENT_LIMIT}`,
+    `${AMP_API_ORIGIN}/v1/me/recent/played?limit=${RECENT_LIMIT}`,
     credentials,
   );
 
@@ -270,7 +271,7 @@ export async function assemble(credentials: Credentials): Promise<{ items: Liste
 
 export async function assembleRecentTracks(credentials: Credentials): Promise<RecentTrack[]> {
   const tracks = await appleFetchList<AppleTrack>(
-    `https://api.music.apple.com/v1/me/recent/played/tracks?types=${RECENT_TRACK_TYPES}&limit=${RECENT_TRACKS_LIMIT}`,
+    `${AMP_API_ORIGIN}/v1/me/recent/played/tracks?types=${RECENT_TRACK_TYPES}&limit=${RECENT_TRACKS_LIMIT}`,
     credentials,
   );
   return tracks.slice(0, RECENT_TRACKS_LIMIT).flatMap(recentTrack);
@@ -283,7 +284,7 @@ export const appleRecentJob: Job = {
   async run({ env, now, scheduled }) {
     const lastChangeAt = scheduled ? await get<number>(LAST_CHANGE_KEY) : undefined;
     if (scheduled && !appleRecentDue(now, lastChangeAt)) return { status: "skipped", detail: "idle" };
-    const signing = settings(env, ["APPLE_MUSIC_PRIVATE_KEY", "APPLE_MUSIC_TEAM_ID", "APPLE_MUSIC_KEY_ID", "APPLE_MUSIC_OWNER_NAME"]);
+    const signing = settings(env, ["APPLE_MUSIC_OWNER_NAME"]);
     if ("missing" in signing) return skipMissing("apple-recent", signing.missing);
     const credentials = await readAppleMusicCredentials();
     if (!credentials.ok && credentials.reason === "never-pushed") {

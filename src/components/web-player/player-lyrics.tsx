@@ -5,27 +5,32 @@ import { useEffect, useRef, useState } from "react";
 
 import { HeroLyrics, HeroLyricsSkeleton } from "@/components/live/hero-lyrics";
 import { useLyrics } from "@/hooks/use-lyrics";
-import { PLAYBACK_STATE, type MediaItem, type MusicKitInstance } from "@/lib/musickit";
-import { catalogItemId } from "@shared/playing-queue";
+import type { WebPlayer } from "@/hooks/use-web-player";
 import { trackPositionMs } from "@/lib/track-position";
+import { PLAYBACK_STATE, type PlayerTrack } from "@/lib/web-player";
+import { catalogItemId } from "@shared/playing-queue";
 import type { LocalNowPlaying } from "@shared/types";
 
 export function PlayerLyrics({
-  instance,
+  player,
   nowPlaying,
   active,
   seekEvent,
-  previewing = false,
 }: {
-  instance: MusicKitInstance | null;
-  nowPlaying: MediaItem | null;
+  player: Pick<WebPlayer, "playbackState" | "subscribeTime" | "getTimeSnapshot">;
+  nowPlaying: PlayerTrack | null;
   active: boolean;
   seekEvent?: { targetMs: number; at: number } | null;
-  previewing?: boolean;
 }) {
-  const songId = active && !previewing ? catalogItemId(nowPlaying?.id) : null;
-  const hasLyrics = nowPlaying?.attributes?.hasLyrics ?? true;
-  const { lyrics, songwriters, isLoading } = useLyrics(songId, hasLyrics);
+  const { playbackState, subscribeTime, getTimeSnapshot } = player;
+  const songId = active ? catalogItemId(nowPlaying?.id) : null;
+  const hasLyrics = nowPlaying?.hasLyrics ?? true;
+  const { lyrics, songwriters, isLoading } = useLyrics(
+    songId,
+    hasLyrics,
+    undefined,
+    nowPlaying?.storefront,
+  );
   const reduced = useReducedMotion();
   const [anchor, setAnchor] = useState<LocalNowPlaying | null>(null);
   const anchorRef = useRef<LocalNowPlaying | null>(null);
@@ -37,18 +42,18 @@ export function PlayerLyrics({
   const [prevSeekEvent, setPrevSeekEvent] = useState(seekEvent);
   if (seekEvent !== prevSeekEvent) {
     setPrevSeekEvent(seekEvent);
-    if (seekEvent && instance && songId) {
-      const attributes = nowPlaying?.attributes;
+    if (seekEvent && songId) {
+      const { durationMs } = getTimeSnapshot();
       setAnchor({
         source: "apple-music",
-        state: instance.playbackState === PLAYBACK_STATE.playing ? "playing" : "paused",
-        title: attributes?.name ?? null,
-        artist: attributes?.artistName ?? null,
-        album: attributes?.albumName ?? null,
+        state: playbackState === PLAYBACK_STATE.playing ? "playing" : "paused",
+        title: nowPlaying?.name ?? null,
+        artist: nowPlaying?.artistName ?? null,
+        album: nowPlaying?.albumName ?? null,
         trackId: songId,
         artworkUrl: null,
         positionMs: Math.max(0, seekEvent.targetMs),
-        durationMs: Math.max(0, (instance.currentPlaybackDuration || 0) * 1000),
+        durationMs: Math.max(0, durationMs || nowPlaying?.durationMs || 0),
         repeatOne: false,
         observedAt: seekEvent.at,
       });
@@ -56,58 +61,39 @@ export function PlayerLyrics({
   }
 
   useEffect(() => {
-    if (!instance || !songId) return;
-    const attributes = nowPlaying?.attributes;
+    if (!songId) return;
+    const isPlaying = playbackState === PLAYBACK_STATE.playing;
 
-    const syncAnchor = () => {
-      const now = Date.now();
-      const posSec = instance.currentPlaybackTime || 0;
-      const posMs = Math.max(0, posSec * 1000);
-      const isPlaying = instance.playbackState === PLAYBACK_STATE.playing;
-
+    const syncAnchor = (posMs: number, durMs: number) => {
       setAnchor({
         source: "apple-music",
         state: isPlaying ? "playing" : "paused",
-        title: attributes?.name ?? null,
-        artist: attributes?.artistName ?? null,
-        album: attributes?.albumName ?? null,
+        title: nowPlaying?.name ?? null,
+        artist: nowPlaying?.artistName ?? null,
+        album: nowPlaying?.albumName ?? null,
         trackId: songId,
         artworkUrl: null,
-        positionMs: posMs,
-        durationMs: Math.max(0, (instance.currentPlaybackDuration || 0) * 1000),
+        positionMs: Math.max(0, posMs),
+        durationMs: Math.max(0, durMs || nowPlaying?.durationMs || 0),
         repeatOne: false,
-        observedAt: now,
+        observedAt: Date.now(),
       });
     };
 
-    syncAnchor();
-
-    const onState = () => syncAnchor();
+    const initial = getTimeSnapshot();
+    syncAnchor(initial.positionMs, initial.durationMs);
 
     // 正常播放不重建歌词锚点，避免音频时间戳抖动打断平滑推进。
-    const onTime = () => {
-      if (!anchorRef.current) return;
-      const isPlaying = instance.playbackState === PLAYBACK_STATE.playing;
-      if (!isPlaying) return;
-
-      const currentMs = Math.max(0, (instance.currentPlaybackTime || 0) * 1000);
+    return subscribeTime((currentMs, durMs) => {
+      if (!anchorRef.current || !isPlaying) return;
       const estimatedMs = trackPositionMs(anchorRef.current, Date.now());
-      const diff = Math.abs(currentMs - estimatedMs);
-
-      if (diff > 1500) {
-        syncAnchor();
+      if (Math.abs(currentMs - estimatedMs) > 1500) {
+        syncAnchor(currentMs, durMs);
       }
-    };
+    });
+  }, [playbackState, subscribeTime, getTimeSnapshot, songId, nowPlaying]);
 
-    instance.addEventListener("playbackStateDidChange", onState);
-    instance.addEventListener("playbackTimeDidChange", onTime);
-    return () => {
-      instance.removeEventListener("playbackStateDidChange", onState);
-      instance.removeEventListener("playbackTimeDidChange", onTime);
-    };
-  }, [instance, songId, nowPlaying]);
-
-  if (!songId || previewing) return null;
+  if (!songId) return null;
   if (!lyrics && !isLoading) return null;
   const track = anchor?.trackId === songId ? anchor : null;
 

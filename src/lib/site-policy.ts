@@ -1,6 +1,11 @@
 import { AI_HTTP_PATHS, MCP_PATH } from "@shared/ai-paths";
-import { APPLE_MUSIC_HTTP_PATHS } from "@shared/apple-music-paths";
+import {
+  APPLE_MUSIC_HTTP_PATHS,
+  isPlayerKeyPath,
+  isPlayerPrefixPath,
+} from "@shared/apple-music-paths";
 import { IMAGE_PATH_PREFIX } from "@shared/asset-url";
+import { getCorsHeaders, type OriginEnv } from "@shared/http-origins";
 import { LIVE_SOCKET_PATH } from "@shared/live-heartbeat";
 import { lagViewKeyByPath, STATUS_VIEWS, type LagViewKey } from "@shared/status-views";
 import { APP_VERSION_PATH } from "@/lib/app-version";
@@ -46,6 +51,7 @@ export type GatewayClass =
         | "core"
         | "ai"
         | "collector"
+        | "player-key"
         | "error-relay"
         | "image-proxy"
         | "image-object"
@@ -157,8 +163,28 @@ export function archivedAssetHeaders(object: {
   return headers;
 }
 
+export function gatewayRateLimitResponse(
+  request: Request,
+  env: OriginEnv,
+  retryAfterSeconds?: number,
+): Response {
+  const headers = getCorsHeaders(request, env);
+  headers.set("Cache-Control", NO_STORE);
+  headers.set("Content-Type", "application/json; charset=utf-8");
+  if (retryAfterSeconds !== undefined) {
+    headers.set("Retry-After", String(retryAfterSeconds));
+    headers.set("Access-Control-Expose-Headers", "Retry-After");
+  }
+  return new Response(JSON.stringify({ code: 429, msg: "Too many requests" }), {
+    status: 429,
+    headers,
+  });
+}
+
 export function classifyGatewayRequest(method: string, pathname: string): GatewayClass {
   if (AI_HTTP_PATHS.has(pathname) || pathname.startsWith(`${MCP_PATH}/`)) return { kind: "ai" };
+  if (isPlayerKeyPath(pathname)) return { kind: "player-key" };
+  if (isPlayerPrefixPath(pathname)) return { kind: "invalid" };
   if (APPLE_MUSIC_HTTP_PATHS.has(pathname)) return { kind: "collector" };
   // core 的假数据注入端点只给本地 dev-router 用，生产网关不转发，即便 core 误开了 DEV_OVERRIDES。
   if (pathname.startsWith("/api/dev/")) return { kind: "invalid" };

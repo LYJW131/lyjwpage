@@ -7,6 +7,7 @@ let tokenExpiresAt = 0;
 const tokenRequest = () => requestState("web-token", () => ({ inflight: null as Promise<string> | null }));
 
 const TOKEN_CACHE_KEY = "apple-web-token";
+export const AMP_API_ORIGIN = "https://amp-api.music.apple.com";
 
 type StoredToken = { token: string; expiresAt: number };
 
@@ -92,6 +93,13 @@ function parseJwtExp(jwt: string): number {
   return Date.now() + 24 * 60 * 60 * 1000;
 }
 
+export async function invalidateWebToken(token: string): Promise<void> {
+  // 先删持久副本再清全局，避免并发读取把失效 token 从存储重新装回内存。
+  const stored = await get<StoredToken>(TOKEN_CACHE_KEY);
+  if (stored?.token === token) await remove(TOKEN_CACHE_KEY);
+  if (cachedToken === token) cachedToken = null;
+}
+
 // 迟到的 401 只能作废该请求使用的 token，不能删掉并发刷新得到的新值。
 export async function ampFetch<T>(
   endpoint: string,
@@ -111,10 +119,7 @@ export async function ampFetch<T>(
 
   if (!resp.ok) {
     if (resp.status === 401) {
-      // 先删持久副本再清全局，避免并发读取把失效 token 从存储重新装回内存。
-      const stored = await get<StoredToken>(TOKEN_CACHE_KEY);
-      if (stored?.token === token) await remove(TOKEN_CACHE_KEY);
-      if (cachedToken === token) cachedToken = null;
+      await invalidateWebToken(token);
     }
     throw new AppleUpstreamError(`amp-api ${resp.status}`, resp.status);
   }

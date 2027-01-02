@@ -1,4 +1,4 @@
-import { appleDeveloperToken, readAppleMusicCredentials } from "@shared/apple-music-auth";
+import { readAppleMusicCredentials } from "@shared/apple-music-auth";
 import {
   catalogSearchTerms,
   normalizeForMatch,
@@ -6,13 +6,21 @@ import {
   type CatalogSong,
 } from "@shared/apple-music-lookup";
 import { cached } from "@shared/apple-cache";
+import {
+  AMP_API_ORIGIN,
+  APPLE_UPSTREAM_TIMEOUT_MS,
+  APPLE_WEB_USER_AGENT,
+  ampFetch,
+  AppleUpstreamError,
+  getWebToken,
+  invalidateWebToken,
+} from "@shared/apple-web-token";
 import { parseAppleMusicUrl } from "@shared/motion-artwork-url";
 import type { LocalNowPlaying } from "@shared/types";
 import { createHash } from "node:crypto";
 
-
 export type Credentials = {
-  developerToken: string;
+  webToken: string;
   userToken: string;
 };
 
@@ -30,32 +38,33 @@ export async function resolveCredentials(): Promise<Credentials> {
     );
   }
   return {
-    developerToken: await appleDeveloperToken(),
+    webToken: await getWebToken(),
     userToken: result.credentials.musicUserToken,
   };
 }
 
-const UPSTREAM_TIMEOUT_MS = 10_000;
-
 export async function appleFetchRaw<T>(url: string, credentials: Credentials): Promise<T> {
   const response = await fetch(url, {
     headers: {
-      Authorization: `Bearer ${credentials.developerToken}`,
-      "Music-User-Token": credentials.userToken,
+      Authorization: `Bearer ${credentials.webToken}`,
+      "Media-User-Token": credentials.userToken,
+      Origin: "https://music.apple.com",
+      "User-Agent": APPLE_WEB_USER_AGENT,
       Accept: "application/json",
     },
     cache: "no-store",
-    signal: AbortSignal.timeout(UPSTREAM_TIMEOUT_MS),
+    signal: AbortSignal.timeout(APPLE_UPSTREAM_TIMEOUT_MS),
   });
 
   if (!response.ok) {
     const body = (await response.text()).slice(0, 300);
-    // 两个状态码指向两台机器：401 是 Worker 自签那份不被认，403 是 Mac 推来的 user token 不再有效
+    // 401 是公开 Web JWT 过期或被拒（清缓存待重抓），403 是 Mac 推来的 user token 不再有效。
     if (response.status === 401) {
-      throw new Error(`Apple Music 拒绝了 Worker 自签的 developer token（401，检查 APPLE_MUSIC_TEAM_ID / KEY_ID / PRIVATE_KEY 是否同一套）：${body}`);
+      await invalidateWebToken(credentials.webToken);
+      throw new Error(`Apple Music 拒绝了公开 Web JWT（401，已清除缓存待重抓）：${body}`);
     }
     if (response.status === 403) {
-      throw new Error(`Music-User-Token 已失效，需要在 Mac 上报器里重新授权 Apple Music（403）：${body}`);
+      throw new Error(`Media-User-Token 已失效，需要在 Mac 上报器里重新授权 Apple Music（403）：${body}`);
     }
     throw new Error(`Apple Music 返回 ${response.status}：${body}`);
   }
@@ -63,28 +72,14 @@ export async function appleFetchRaw<T>(url: string, credentials: Credentials): P
   return (await response.json()) as T;
 }
 
-// 跨区目录按 ID 查只带 developer token：附带本区 Music-User-Token 在非本区店面会被 Apple 拒成 403。
-async function appleFetchCatalog<T>(url: string, developerToken: string): Promise<T | null> {
-  const response = await fetch(url, {
-    headers: {
-      Authorization: `Bearer ${developerToken}`,
-      Accept: "application/json",
-    },
-    cache: "no-store",
-    signal: AbortSignal.timeout(UPSTREAM_TIMEOUT_MS),
-  });
-
-  if (response.status === 404) return null;
-
-  if (!response.ok) {
-    const body = (await response.text()).slice(0, 300);
-    if (response.status === 401) {
-      throw new Error(`Apple Music 拒绝了 Worker 自签的 developer token（401，检查 APPLE_MUSIC_TEAM_ID / KEY_ID / PRIVATE_KEY 是否同一套）：${body}`);
-    }
-    throw new Error(`Apple Music 返回 ${response.status}：${body}`);
+// 跨区目录查只带公开 Web JWT：附带本区 Media-User-Token 在非本区店面会被 Apple 拒成 403。
+async function appleFetchCatalog<T>(url: string, webToken: string): Promise<T | null> {
+  try {
+    return await ampFetch<T>(url, webToken, { Accept: "application/json" });
+  } catch (error) {
+    if (error instanceof AppleUpstreamError && error.status === 404) return null;
+    throw error;
   }
-
-  return (await response.json()) as T;
 }
 
 const TRACK_LINK_TTL_MS = 30 * 24 * 60 * 60 * 1000;
@@ -158,11 +153,11 @@ function idLookupStorefronts(hinted: string | null | undefined): string[] {
 
 async function lookupTrackById(songId: string, storefront: string): Promise<TrackLookup> {
   return cached<TrackLookup>(trackIdLookupCacheKey(songId, storefront), trackLookupTtlMs, async () => {
-    const developerToken = await appleDeveloperToken();
+    const webToken = await getWebToken();
     // ids= 在该店面不存在或已下架时回 200 空列表（单曲路径会回 404），relate=albums 一次带回专辑 ID。
     const json = await appleFetchCatalog<{ data?: CatalogSong[] }>(
-      `https://api.music.apple.com/v1/catalog/${storefront}/songs?ids=${songId}&relate=albums`,
-      developerToken,
+      `${AMP_API_ORIGIN}/v1/catalog/${storefront}/songs?ids=${songId}&relate=albums`,
+      webToken,
     );
     const hit = json?.data?.[0];
     const link = hit?.attributes?.url ?? "";
@@ -193,18 +188,18 @@ export async function lookupTrack(track: TrackLookupInput): Promise<TrackLookup>
   }
   const terms = catalogSearchTerms(track.title, track.artist, track.album);
   const exact = await cached<TrackLookup>(trackLookupCacheKey(track), trackLookupTtlMs, async () => {
-    const credentials = await resolveCredentials();
+    const webToken = await getWebToken();
     const storefront = appleStorefront();
     let hit: CatalogSong | undefined;
 
     for (const term of terms) {
       const url =
-        `https://api.music.apple.com/v1/catalog/${storefront}/search` +
+        `${AMP_API_ORIGIN}/v1/catalog/${storefront}/search` +
         `?term=${encodeURIComponent(term)}&types=songs&limit=${SEARCH_LIMIT}&relate=albums`;
-      const json = await appleFetchRaw<{
+      const json = await appleFetchCatalog<{
         results?: { songs?: { data?: CatalogSong[] } };
-      }>(url, credentials);
-      hit = pickCatalogHit(json.results?.songs?.data ?? [], {
+      }>(url, webToken);
+      hit = pickCatalogHit(json?.results?.songs?.data ?? [], {
         title: track.title!,
         artist: track.artist,
         album: track.album,
@@ -214,11 +209,11 @@ export async function lookupTrack(track: TrackLookupInput): Promise<TrackLookup>
 
     let albumId = hit?.relationships?.albums?.data?.[0]?.id ?? null;
     if (hit?.id && !albumId) {
-      const detail = await appleFetchRaw<{ data?: CatalogSong[] }>(
-        `https://api.music.apple.com/v1/catalog/${storefront}/songs/${hit.id}?relate=albums`,
-        credentials,
+      const detail = await appleFetchCatalog<{ data?: CatalogSong[] }>(
+        `${AMP_API_ORIGIN}/v1/catalog/${storefront}/songs/${hit.id}?relate=albums`,
+        webToken,
       );
-      albumId = detail.data?.[0]?.relationships?.albums?.data?.[0]?.id ?? null;
+      albumId = detail?.data?.[0]?.relationships?.albums?.data?.[0]?.id ?? null;
     }
 
     // link 存空串而不是 null：cached 用 undefined 判未命中，空串才能把

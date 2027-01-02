@@ -2,6 +2,8 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import {
+  canonicalSyncSongId,
+  indexResolvedTracks,
   isSyncEpochCurrent,
   normalizeSyncUpcomingSongIds,
   planSyncUpcomingQueue,
@@ -9,7 +11,7 @@ import {
   shouldKeepNaturalNext,
 } from "./web-player-sync.ts";
 
-const song = (id: string, isAutoplay = false) => ({ id, isAutoplay });
+const song = (id: string) => ({ id });
 
 test("同步后续队列保留顺序和重复曲目，只过滤空 ID", () => {
   assert.deepEqual(
@@ -18,10 +20,10 @@ test("同步后续队列保留顺序和重复曲目，只过滤空 ID", () => {
   );
 });
 
-test("从当前曲开始读取队列，并排除 MusicKit 自动推荐项", () => {
+test("从当前曲开始读取后续队列 ID", () => {
   assert.deepEqual(
     queuedUpcomingSongIds(
-      [song("i.current"), song("next-1"), song("auto-1", true), song("next-2")],
+      [song("i.current"), song("next-1"), song("next-2")],
       "current",
     ),
     ["next-1", "next-2"],
@@ -101,11 +103,31 @@ test("用户控制或新来源刷新后，旧异步同步任务失效", () => {
 });
 
 test("总时长未知时不能认定旧锚点位于歌尾", () => {
-  assert.equal(shouldKeepNaturalNext({
-    queueItems: [song("host"), song("local")],
-    hostSongId: "host",
-    localSongId: "local",
-    hostPositionMs: 100_000,
-    hostDurationMs: 0,
-  }), false);
+  assert.equal(
+    shouldKeepNaturalNext({
+      queueItems: [song("host"), song("local")],
+      hostSongId: "host",
+      localSongId: "local",
+      hostPositionMs: 100_000,
+      hostDurationMs: 0,
+    }),
+    false,
+  );
+});
+
+test("目录返回规范化 catalogId 与请求 ID 不同时，缓存同时按原始请求 ID 索引且同步对齐使用规范 ID", () => {
+  const cache = new Map<string, { id: string; requestedId?: string; enhancedHls: string }>();
+  indexResolvedTracks(cache, [
+    { id: "2200", requestedId: "22", enhancedHls: "https://cdn.example/22.m3u8" },
+    { id: "11", enhancedHls: "https://cdn.example/11.m3u8" },
+  ]);
+
+  assert.equal(cache.get("22")?.id, "2200");
+  assert.equal(cache.get("22")?.enhancedHls, "https://cdn.example/22.m3u8");
+  assert.equal(cache.get("2200")?.id, "2200");
+  assert.equal(canonicalSyncSongId("22", cache), "2200");
+  assert.equal(canonicalSyncSongId("i.22", cache), "2200");
+  assert.equal(canonicalSyncSongId("11", cache), "11");
+  assert.equal(canonicalSyncSongId("99", cache), "99");
+  assert.equal(canonicalSyncSongId(null, cache), null);
 });

@@ -1,5 +1,5 @@
 import { WorkerEntrypoint } from "cloudflare:workers";
-import { APPLE_MUSIC_HTTP_PATHS } from "@shared/apple-music-paths";
+import { isAppleMusicHttpPath } from "@shared/apple-music-paths";
 import type { CollectorJobOutcome, CollectorRpc } from "@shared/collector";
 import type { PlayingQueueTrack } from "@shared/playing-queue";
 import type { EnrichmentFollowUp, EnrichmentOutcome } from "@shared/track-enrichment";
@@ -57,7 +57,7 @@ const collector = {
 
   async fetch(request: Request, env: Env): Promise<Response> {
     const url = new URL(request.url);
-    if (APPLE_MUSIC_HTTP_PATHS.has(url.pathname)) return serveAppleMusic(request, bindEnv(env));
+    if (isAppleMusicHttpPath(url.pathname)) return serveAppleMusic(request, bindEnv(env));
     if (env.DEV_TRIGGERS?.trim() !== "true") return notFound();
     if (request.method !== "POST") return notFound();
     bindEnv(env);

@@ -41,6 +41,7 @@ import {
   archivedAssetHeaders,
   classifyGatewayRequest,
   classifyRenderRequest,
+  gatewayRateLimitResponse,
   imageObjectHeaders,
   imageObjectKeyFromPath,
   imageObjectPart,
@@ -418,10 +419,24 @@ async function routeRequest(request: Request, env: Env, ctx: ExecutionContext): 
       return isProduction(env) ? env.AI_SERVICE.fetch(request) : backendRedirect(env, url);
     case "collector":
       if (!isProduction(env)) return backendRedirect(env, url);
+      if (request.method === "OPTIONS") return env.COLLECTOR_SERVICE.fetch(request);
       if (!(await env.APPLE_LOOKUP_LIMIT.limit({ key: request.headers.get("CF-Connecting-IP") ?? "" })).success) {
-        return errorResponse(429, "Too many requests");
+        return gatewayRateLimitResponse(request, env);
       }
       return env.COLLECTOR_SERVICE.fetch(request);
+    case "player-key": {
+      if (!isProduction(env)) return backendRedirect(env, url);
+      if (request.method === "OPTIONS") return env.COLLECTOR_SERVICE.fetch(request);
+      const clientIp = request.headers.get("CF-Connecting-IP") ?? "";
+      const [burst, minute] = await Promise.all([
+        env.PLAYER_KEY_BURST_LIMIT.limit({ key: clientIp }),
+        env.PLAYER_KEY_MINUTE_LIMIT.limit({ key: clientIp }),
+      ]);
+      if (!burst.success || !minute.success) {
+        return gatewayRateLimitResponse(request, env, burst.success ? 15 : 5);
+      }
+      return env.COLLECTOR_SERVICE.fetch(request);
+    }
     case "error-relay": {
       if (!isSiteOrigin(request)) return errorResponse(403, "Foreign origin");
       if (!(await env.RELAY_LIMIT.limit({ key: request.headers.get("CF-Connecting-IP") ?? "" })).success) {

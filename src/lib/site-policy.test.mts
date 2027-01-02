@@ -13,6 +13,7 @@ import {
   STATUS_DEGRADED_CACHE_CONTROL,
   classifyGatewayRequest,
   classifyRenderRequest,
+  gatewayRateLimitResponse,
   imageObjectHeaders,
   imageObjectPart,
   parseByteRange,
@@ -63,7 +64,13 @@ test("API 路径按数据归属分流：可滞后视图 site 自己读，Apple M
   assert.deepEqual(classifyGatewayRequest("GET", "/ws"), { kind: "core" });
   assert.deepEqual(classifyGatewayRequest("GET", "/api/lyrics"), { kind: "collector" });
   assert.deepEqual(classifyGatewayRequest("GET", "/api/motion-artwork"), { kind: "collector" });
-  assert.deepEqual(classifyGatewayRequest("GET", "/api/musickit/token"), { kind: "collector" });
+  assert.deepEqual(classifyGatewayRequest("GET", "/api/catalog"), { kind: "collector" });
+  assert.deepEqual(classifyGatewayRequest("GET", "/api/player/key"), { kind: "player-key" });
+  assert.deepEqual(classifyGatewayRequest("OPTIONS", "/api/player/key"), { kind: "player-key" });
+  assert.deepEqual(classifyGatewayRequest("GET", "/api/player/status"), { kind: "invalid" });
+  assert.deepEqual(classifyGatewayRequest("GET", "/api/player/m3u8"), { kind: "invalid" });
+  assert.deepEqual(classifyGatewayRequest("GET", "/api/player/classic"), { kind: "invalid" });
+  assert.deepEqual(classifyGatewayRequest("GET", "/api/player/admin"), { kind: "invalid" });
   assert.deepEqual(classifyGatewayRequest("OPTIONS", "/api/lyrics"), { kind: "collector" }, "预检也交给 collector 现判来源");
   assert.deepEqual(classifyGatewayRequest("PUT", "/api/dev/override/api/status/listening"), { kind: "invalid" }, "生产网关不转发假数据注入");
   assert.deepEqual(classifyGatewayRequest("GET", "/api/dev/overrides"), { kind: "invalid" });
@@ -73,6 +80,35 @@ test("API 路径按数据归属分流：可滞后视图 site 自己读，Apple M
   assert.deepEqual(classifyGatewayRequest("GET", "/api/build/issue"), { kind: "ai" });
   assert.deepEqual(classifyGatewayRequest("POST", "/api/build/webhook"), { kind: "ai" });
   assert.deepEqual(classifyGatewayRequest("GET", "/api/version"), { kind: "render" });
+});
+
+test("网关 429 限流响应为白名单跨域附带 CORS 与 Retry-After 暴露头", async () => {
+  const env = { ALLOWED_ORIGINS: "https://lyjw131.com,https://lyjw.me,https://dev.lyjw.me" };
+  const allowed = gatewayRateLimitResponse(
+    new Request("https://lyjw.me/api/player/key?adamId=1&uri=skd://x", {
+      headers: { Origin: "https://lyjw131.com" },
+    }),
+    env,
+    5,
+  );
+  assert.equal(allowed.status, 429);
+  assert.equal(allowed.headers.get("Access-Control-Allow-Origin"), "https://lyjw131.com");
+  assert.equal(allowed.headers.get("Vary"), "Origin");
+  assert.equal(allowed.headers.get("Retry-After"), "5");
+  assert.equal(allowed.headers.get("Access-Control-Expose-Headers"), "Retry-After");
+  assert.equal(allowed.headers.get("Cache-Control"), NO_STORE);
+  assert.deepEqual(await allowed.json(), { code: 429, msg: "Too many requests" });
+
+  const foreign = gatewayRateLimitResponse(
+    new Request("https://lyjw.me/api/player/key?adamId=1&uri=skd://x", {
+      headers: { Origin: "https://evil.example" },
+    }),
+    env,
+    15,
+  );
+  assert.equal(foreign.status, 429);
+  assert.equal(foreign.headers.get("Access-Control-Allow-Origin"), null);
+  assert.equal(foreign.headers.get("Retry-After"), "15");
 });
 
 test("/img 只放行内容地址键", () => {

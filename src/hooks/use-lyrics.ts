@@ -24,27 +24,36 @@ const lyricsCache = new Map<string, CachedLyricsData>();
 const emptyUntil = new Map<string, number>();
 const pending = new Map<string, Promise<CachedLyricsData | null>>();
 
-function cachedLyrics(songId: string): CachedLyricsData | null | undefined {
-  const hit = lyricsCache.get(songId);
+function lyricsCacheKey(songId: string, storefront?: string): string {
+  const sf = storefront?.trim().toLowerCase();
+  return sf && sf !== "cn" ? `${sf}:${songId}` : songId;
+}
+
+function cachedLyrics(cacheKey: string): CachedLyricsData | null | undefined {
+  const hit = lyricsCache.get(cacheKey);
   if (hit) return hit;
-  const until = emptyUntil.get(songId);
+  const until = emptyUntil.get(cacheKey);
   if (until != null && Date.now() < until) return null;
   return undefined;
 }
 
-async function fetchLyrics(songId: string): Promise<CachedLyricsData | null> {
-  const known = cachedLyrics(songId);
+async function fetchLyrics(songId: string, storefront?: string): Promise<CachedLyricsData | null> {
+  const cacheKey = lyricsCacheKey(songId, storefront);
+  const known = cachedLyrics(cacheKey);
   if (known !== undefined) return known;
-  const running = pending.get(songId);
+  const running = pending.get(cacheKey);
   if (running) return running;
+
+  const sf = storefront?.trim().toLowerCase();
+  const sfParam = sf && /^[a-z]{2}$/.test(sf) && sf !== "cn" ? `&sf=${encodeURIComponent(sf)}` : "";
 
   const promise = (async () => {
     try {
       const response = await fetch(
-        backendUrl(`${LYRICS_ENDPOINT}?song=${encodeURIComponent(songId)}&format=${LYRICS_FORMAT}`),
+        backendUrl(`${LYRICS_ENDPOINT}?song=${encodeURIComponent(songId)}&format=${LYRICS_FORMAT}${sfParam}`),
       );
       if (!response.ok) {
-        emptyUntil.set(songId, Date.now() + FAILURE_TTL_MS);
+        emptyUntil.set(cacheKey, Date.now() + FAILURE_TTL_MS);
         return null;
       }
       const data = (await response.json()) as {
@@ -62,20 +71,20 @@ async function fetchLyrics(songId: string): Promise<CachedLyricsData | null> {
 
 
       if (lines.length) {
-        lyricsCache.set(songId, payload);
+        lyricsCache.set(cacheKey, payload);
         return payload;
       }
-      emptyUntil.set(songId, Date.now() + EMPTY_TTL_MS);
+      emptyUntil.set(cacheKey, Date.now() + EMPTY_TTL_MS);
       return null;
     } catch {
-      emptyUntil.set(songId, Date.now() + FAILURE_TTL_MS);
+      emptyUntil.set(cacheKey, Date.now() + FAILURE_TTL_MS);
       return null;
     } finally {
-      pending.delete(songId);
+      pending.delete(cacheKey);
     }
   })();
 
-  pending.set(songId, promise);
+  pending.set(cacheKey, promise);
   return promise;
 }
 
@@ -89,9 +98,10 @@ export function useLyrics(
   songId: string | null,
   hasLyrics: boolean,
   initialData?: LyricsFallback | null,
+  storefront?: string,
 ): UseLyricsResult {
-  const key = songId && hasLyrics ? songId : null;
-  const initialSongData = key && initialData?.songId === key ? initialData : null;
+  const key = songId && hasLyrics ? lyricsCacheKey(songId, storefront) : null;
+  const initialSongData = songId && hasLyrics && initialData?.songId === songId ? initialData : null;
 
   if (key && initialSongData?.lines.length && !lyricsCache.has(key)) {
     lyricsCache.set(key, initialSongData);
@@ -100,17 +110,17 @@ export function useLyrics(
   // 目录标了有歌词、首屏却取到空歌词也算已知结果：否则首屏先画占位，水合后收起，新歌到了又展开。
   // 空结果只定首帧、不写负缓存：首屏可能是旧的，挂载后仍回源确认一次。
   const [resolved, setResolved] = useState<{
-    songId: string;
+    key: string;
     data: CachedLyricsData | null;
   } | null>(() => {
     if (!key || !initialSongData) return null;
-    return { songId: key, data: initialSongData.lines.length ? initialSongData : null };
+    return { key, data: initialSongData.lines.length ? initialSongData : null };
   });
 
   // 同曲目 key 不变，负缓存到期须主动重触发 effect 才能恢复请求。
   const [attempt, setAttempt] = useState(0);
   useEffect(() => {
-    if (!key) return;
+    if (!key || !songId) return;
     const known = cachedLyrics(key);
     if (known !== undefined) {
       if (known !== null) return;
@@ -124,22 +134,22 @@ export function useLyrics(
     }
 
     let active = true;
-    fetchLyrics(key).then((data) => {
+    fetchLyrics(songId, storefront).then((data) => {
       if (!active) return;
-      setResolved({ songId: key, data });
+      setResolved({ key, data });
       if (data === null) setAttempt((n) => n + 1);
     });
 
     return () => {
       active = false;
     };
-  }, [key, attempt]);
+  }, [key, songId, storefront, attempt]);
 
   if (!key) return { lyrics: null, isLoading: false };
 
   const known = cachedLyrics(key);
-  const data = known !== undefined ? known : resolved?.songId === key ? resolved.data : null;
-  const isLoading = known === undefined && resolved?.songId !== key;
+  const data = known !== undefined ? known : resolved?.key === key ? resolved.data : null;
+  const isLoading = known === undefined && resolved?.key !== key;
 
   return {
     lyrics: data?.lines && data.lines.length ? data.lines : null,

@@ -2,66 +2,85 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import {
-  catalogTracksPathFor,
   clearPlaylistCache,
   computePlaylistHeight,
-  filterUserQueueItems,
   formatClock,
   getCachedPlaylist,
-  getMusicAuthServerSnapshot,
-  getMusicAuthSnapshot,
-  hasPersistedMusicUserToken,
+  isPlayableItem,
+  parsePlayableSource,
   PLAYLIST_EXTRA_HEIGHT_PX,
   PLAYLIST_MAX_HEIGHT_PX,
   PLAYLIST_PADDING_Y_PX,
   PLAYLIST_ROW_HEIGHT_PX,
-  queueOptionsFor,
-  resetMusicAuthStateForTesting,
   resolveVisibleQueue,
   setCachedPlaylist,
-  setMusicAuthSnapshot,
   snapPlaylistScrollTop,
-  subscribeMusicAuth,
+  type PlayerTrack,
 } from "./web-player.ts";
 
-test("queueOptionsFor: 专辑链接且提供 id", () => {
+test("parsePlayableSource: 专辑链接解析 id 与 storefront", () => {
   assert.deepEqual(
-    queueOptionsFor({
+    parsePlayableSource({
       id: "1783644603",
       link: "https://music.apple.com/cn/album/%E8%BF%B7%E8%B7%A1%E6%B3%A2/1783644603",
     }),
-    { album: "1783644603" },
+    { kind: "album", id: "1783644603", storefront: "cn" },
+  );
+
+  assert.deepEqual(
+    parsePlayableSource({
+      id: "12345",
+      link: "https://music.apple.com/jp/album/foo/12345",
+    }),
+    { kind: "album", id: "12345", storefront: "jp" },
   );
 });
 
-test("queueOptionsFor: 歌单链接且提供 id", () => {
+test("parsePlayableSource: 歌单与单曲链接解析正确", () => {
   assert.deepEqual(
-    queueOptionsFor({
+    parsePlayableSource({
       id: "pl.u-11zBXDbf8kVGdjb",
       link: "https://music.apple.com/cn/playlist/pl.u-11zBXDbf8kVGdjb",
     }),
-    { playlist: "pl.u-11zBXDbf8kVGdjb" },
+    { kind: "playlist", id: "pl.u-11zBXDbf8kVGdjb", storefront: "cn" },
+  );
+
+  assert.deepEqual(
+    parsePlayableSource({
+      id: "listen-along",
+      link: "https://music.apple.com/song/1783644610",
+    }),
+    { kind: "song", id: "1783644610", storefront: "cn" },
+  );
+
+  assert.deepEqual(
+    parsePlayableSource({
+      id: "",
+      link: "https://music.apple.com/jp/song/track-name/1783644610",
+    }),
+    { kind: "song", id: "1783644610", storefront: "jp" },
   );
 });
 
-test("queueOptionsFor: 电台链接且 id 为空串，退回链接末段", () => {
-  assert.deepEqual(
-    queueOptionsFor({
-      id: "",
+test("parsePlayableSource: 电台、艺人、空链接或非法 URL 返回 null", () => {
+  assert.equal(
+    parsePlayableSource({
+      id: "ra.123",
       link: "https://music.apple.com/cn/station/ra.123",
     }),
-    { station: "ra.123" },
+    null,
   );
-});
-
-test("queueOptionsFor: 认不出种类的链接，退回原始 url", () => {
-  const link = "https://music.apple.com/cn/artist/foo/1";
-  assert.deepEqual(queueOptionsFor({ id: "1", link }), { url: link });
-});
-
-test("queueOptionsFor: link 为 null 或非法 URL 时返回 null", () => {
-  assert.equal(queueOptionsFor({ id: "123", link: null }), null);
-  assert.equal(queueOptionsFor({ id: "123", link: "not a url" }), null);
+  assert.equal(
+    parsePlayableSource({
+      id: "1",
+      link: "https://music.apple.com/cn/artist/foo/1",
+    }),
+    null,
+  );
+  assert.equal(parsePlayableSource({ id: "123", link: null }), null);
+  assert.equal(parsePlayableSource({ id: "123", link: "not a url" }), null);
+  assert.equal(isPlayableItem({ id: "123", link: "https://music.apple.com/cn/album/x/123" }), true);
+  assert.equal(isPlayableItem({ id: "123", link: null }), false);
 });
 
 test("formatClock: 包含零、负数以及时分秒各档位", () => {
@@ -74,12 +93,9 @@ test("formatClock: 包含零、负数以及时分秒各档位", () => {
 test("resolveVisibleQueue: 仅当已装载专辑与当前专辑 ID 一致时保留列表", () => {
   const songs = [{ id: "song-1" }, { id: "song-2" }];
   assert.deepEqual(resolveVisibleQueue("album-1", "album-1", songs), songs);
-
   assert.deepEqual(resolveVisibleQueue("album-1", "album-2", songs), []);
-
   assert.deepEqual(resolveVisibleQueue(null, "album-1", songs), []);
   assert.deepEqual(resolveVisibleQueue(undefined, "album-1", songs), []);
-
   assert.deepEqual(resolveVisibleQueue("album-1", null, songs), []);
 });
 
@@ -113,7 +129,19 @@ test("playlistCache: 设置与获取缓存，清空后恢复未命中", () => {
   clearPlaylistCache();
   assert.equal(getCachedPlaylist("album-x"), undefined);
 
-  const mockQueue = [{ id: "song-a" }, { id: "song-b" }] as never;
+  const mockQueue: PlayerTrack[] = [
+    {
+      id: "song-a",
+      name: "Song A",
+      artistName: "Artist",
+      albumName: "Album",
+      durationMs: 180_000,
+      artworkUrl: null,
+      url: null,
+      hasLyrics: true,
+      storefront: "cn",
+    },
+  ];
   setCachedPlaylist("album-x", mockQueue);
   assert.deepEqual(getCachedPlaylist("album-x"), mockQueue);
 
@@ -124,172 +152,4 @@ test("playlistCache: 设置与获取缓存，清空后恢复未命中", () => {
 
   clearPlaylistCache();
   assert.equal(getCachedPlaylist("album-x"), undefined);
-});
-
-test("catalogTracksPathFor: 专辑与歌单链接解析正确，电台与未知链接返回 null", () => {
-  assert.equal(
-    catalogTracksPathFor({
-      id: "1783644603",
-      link: "https://music.apple.com/cn/album/%E8%BF%B7%E8%B7%A1%E6%B3%A2/1783644603",
-    }),
-    "/v1/catalog/cn/albums/1783644603/tracks",
-  );
-
-  assert.equal(
-    catalogTracksPathFor({
-      id: "pl.u-11zBXDbf8kVGdjb",
-      link: "https://music.apple.com/cn/playlist/pl.u-11zBXDbf8kVGdjb",
-    }),
-    "/v1/catalog/cn/playlists/pl.u-11zBXDbf8kVGdjb/tracks",
-  );
-
-  assert.equal(
-    catalogTracksPathFor({
-      id: "pl.u-11zBXDbf8kVGdjb",
-      link: "https://music.apple.com/cn/playlist/my-cool-list/pl.u-11zBXDbf8kVGdjb",
-    }),
-    "/v1/catalog/cn/playlists/pl.u-11zBXDbf8kVGdjb/tracks",
-  );
-
-  assert.equal(
-    catalogTracksPathFor({
-      id: "12345",
-      link: "https://music.apple.com/us/album/foo/12345",
-    }),
-    "/v1/catalog/us/albums/12345/tracks",
-  );
-
-  assert.equal(
-    catalogTracksPathFor({
-      id: "ra.123",
-      link: "https://music.apple.com/cn/station/ra.123",
-    }),
-    null,
-  );
-
-  assert.equal(catalogTracksPathFor({ id: "123", link: null }), null);
-  assert.equal(catalogTracksPathFor({ id: "123", link: "not a url" }), null);
-});
-
-test("hasPersistedMusicUserToken: 检查 localStorage 中是否存在 MusicKit 用户令牌", () => {
-  assert.equal(hasPersistedMusicUserToken(), false);
-
-  const store = new Map<string, string>();
-  const mockStorage = {
-    get length() {
-      return store.size;
-    },
-    key(index: number) {
-      return Array.from(store.keys())[index] ?? null;
-    },
-    getItem(key: string) {
-      return store.get(key) ?? null;
-    },
-    setItem(key: string, value: string) {
-      store.set(key, value);
-    },
-    clear() {
-      store.clear();
-    },
-  };
-
-  // @ts-expect-error mock global window
-  globalThis.window = { localStorage: mockStorage };
-
-  try {
-    assert.equal(hasPersistedMusicUserToken(), false);
-
-    mockStorage.setItem("theme", "dark");
-    mockStorage.setItem("local-charging-armed", "1");
-    assert.equal(hasPersistedMusicUserToken(), false);
-
-    mockStorage.setItem("music.s", "cn");
-    mockStorage.setItem("music.c", "true");
-    assert.equal(hasPersistedMusicUserToken(), false);
-
-    mockStorage.setItem("music.u", "r.AwAAtestLongMusicUserToken1234567890abcdef");
-    assert.equal(hasPersistedMusicUserToken(), true);
-
-    mockStorage.clear();
-    assert.equal(hasPersistedMusicUserToken(), false);
-
-    mockStorage.setItem(
-      "music.eyJhbGci.musicUserToken",
-      "r.AwAAtestLongMusicUserToken1234567890abcdef",
-    );
-    assert.equal(hasPersistedMusicUserToken(), true);
-  } finally {
-    // @ts-expect-error clean up global window
-    delete globalThis.window;
-  }
-});
-
-test("getMusicAuthSnapshot & setMusicAuthSnapshot: 快照获取、覆盖更新与订阅派发", () => {
-  resetMusicAuthStateForTesting();
-  assert.equal(getMusicAuthServerSnapshot(), false);
-
-  assert.equal(getMusicAuthSnapshot(), false);
-
-  let notifiedCount = 0;
-  const unsubscribe = subscribeMusicAuth(() => {
-    notifiedCount++;
-  });
-
-  setMusicAuthSnapshot(true);
-  assert.equal(getMusicAuthSnapshot(), true);
-  assert.equal(notifiedCount, 1);
-
-  setMusicAuthSnapshot(true);
-  assert.equal(notifiedCount, 1);
-
-  setMusicAuthSnapshot(false);
-  assert.equal(getMusicAuthSnapshot(), false);
-  assert.equal(notifiedCount, 2);
-
-  unsubscribe();
-  setMusicAuthSnapshot(true);
-  assert.equal(notifiedCount, 2);
-
-  resetMusicAuthStateForTesting();
-});
-
-test("filterUserQueueItems: 过滤 MusicKit 实例中的 Autoplay 自动推荐曲目，只保留用户专辑真实曲目", () => {
-  assert.deepEqual(filterUserQueueItems(null), []);
-  assert.deepEqual(filterUserQueueItems(undefined), []);
-  assert.deepEqual(filterUserQueueItems({} as never), []);
-  assert.deepEqual(filterUserQueueItems({ queue: {} } as never), []);
-
-  const albumSong = { id: "song-1", attributes: { name: "Yoru No Pierrot" } };
-  const autoplaySong1 = {
-    id: "auto-1",
-    attributes: { name: "Flashbacker" },
-    isAutoplay: true,
-  };
-  const autoplaySong2 = {
-    id: "auto-2",
-    attributes: { name: "Kamisama Baka" },
-    isAutoplay: true,
-  };
-
-  const instWithUserAdded = {
-    queue: {
-      userAddedItems: [albumSong],
-      items: [albumSong, autoplaySong1, autoplaySong2],
-    },
-  } as never;
-  assert.deepEqual(filterUserQueueItems(instWithUserAdded), [albumSong]);
-
-  const instWithMixedItems = {
-    queue: {
-      items: [albumSong, autoplaySong1, autoplaySong2],
-    },
-  } as never;
-  assert.deepEqual(filterUserQueueItems(instWithMixedItems), [albumSong]);
-
-  const instWithAllAutoplay = {
-    queue: {
-      items: [autoplaySong1, autoplaySong2],
-    },
-  } as never;
-  assert.deepEqual(filterUserQueueItems(instWithAllAutoplay), []);
 });

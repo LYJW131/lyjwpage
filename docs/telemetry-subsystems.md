@@ -12,7 +12,7 @@
 2. [最近在看 — Emby 流媒体](#2-最近在看--emby-流媒体)
 3. [最近在听 — Apple Music 深度集成](#3-最近在听--apple-music-深度集成)
 4. [歌词与动态封面 — amp-api](#4-歌词与动态封面--amp-api)
-5. [Web 播放器与「一起听」 — MusicKit](#5-web-播放器与一起听--musickit)
+5. [Web 播放器与「一起听」 — amcore-hiro-ts](#5-web-播放器与一起听--amcore-hiro-ts)
 6. [充电设备 — Anker Prime 160W 与 A110G](#6-充电设备--anker-prime-160w-与-a110g)
 7. [AI Coding — 多来源 token 用量与年度热力图](#7-ai-coding--多来源-token-用量与年度热力图)
 8. [AI Coding Agent 账号限额](#8-ai-coding-agent-账号限额)
@@ -95,7 +95,7 @@
 - **容器与单曲解算**：Apple 返回的是容器（专辑/歌单/电台），最前那个容器经 `href` 深入查询曲目，累计出时长，按容器顺序的可播曲目（带时长与封面）随 `commitRecentlyPlayed` 交给状态核心推下一首；自建歌单封面单独查；这两类缓存在采集 Worker 的 `COLLECTOR_KV`（期限见 `workers/collector/src/jobs/apple-recent.ts` 的 `CONTAINER_TTL_MS`、`LIBRARY_ARTWORK_TTL_MS`、`LIBRARY_ARTWORK_MISS_TTL_MS`）。
 
 ### 凭据与安全模型
-- **私钥在 Worker Secret 里**：Apple Music 开发者私钥（`.p8`）是 Worker 的 secret `APPLE_MUSIC_PRIVATE_KEY`（放在哪个 Worker、本机原件在哪见 `docs/ops-facts.md`），Mac Telemetry Hub、站点与代码库都不持有。服务端调 Apple API 用的 Developer Token 由调用的 Worker 自己签发（`shared/musickit-token.ts#issueApiDeveloperToken`，过了签发到期的中点重签）。
+- **无开发者私钥，统一公开 Web JWT**：后端调用 `amp-api.music.apple.com`（目录查询、最近播放与歌词）统一使用从 `music.apple.com` 动态提取并缓存在 `APPLE_CACHE` KV 的公开 Web JWT（`shared/apple-web-token.ts#getWebToken`，遇到 401 自动清缓存重抓），站点与 Worker 不持有 Apple `.p8` 私钥。
 - **Mac 只上报 user token**：Mac Telemetry Hub 通过 `/api/ingest/mac` 的 `appleMusicCredentials` 模块只上报 `Music-User-Token`；带 `developerToken` / `expiresAt` 的旧合同会被上报入口拒收。
 - **凭据隔离**：收到的 user token 由上报入口写进独立的凭据 KV（`shared/credentials.ts`），与可滞后层的展示数据分命名空间，不提供任何外部 GET 端点。
 
@@ -119,21 +119,19 @@
   - 换句动作由边界精确定时器驱动，与当前音轨算法一致。
 
 ### 接口缓存与公开查询策略
-- `GET /api/lyrics?song=<ID>`：按曲目 ID 查询，`song` 必填，卡片 hero 与网页播放器都走这条（「正在听」那首在写入时已预热进 `APPLE_CACHE`，网页播放器播到别的曲目才现查 Apple）；站点域名上由采集 Worker 回答，结果在它的 `AppleLookups` 入口按路径与查询串缓存，期限跟响应的 `public, s-maxage` 走（有词与无词的缓存期不同，见 `shared/lyrics.ts#lyricsTtlMs`）。
-- 首屏那首的歌词由站点在拿到「此刻在听」之后按曲目读 `/api/lyrics`；`/api/lyrics` 与 `/api/motion-artwork` 只做按键查询，不回答「此刻」，所以不归 `/api/status/*`。卡片主图的动态封面不再查 `/api/motion-artwork`，读 `listening/now` 与最近播放首项里存好的 `motion`；`/api/motion-artwork` 只剩网页播放器在用。
+- `GET /api/lyrics?song=<ID>[&sf=<storefront>]`：按曲目 ID 查询，`song` 必填、`sf` 可选，卡片 hero 与网页播放器都走这条（「正在听」那首在写入时已预热进 `APPLE_CACHE`，网页播放器播到别的曲目才现查 Apple；凭据 KV 缺 user token、被拒或查询非默认店面跨区歌词时由采集 Worker 经 `workers/collector/src/player-proxy.ts#fetchWrapperLyrics` 向 `hiro-manager` 兜底取词）；站点域名上由采集 Worker 回答，结果在它的 `AppleLookups` 入口按路径与查询串缓存，期限跟响应的 `public, s-maxage` 走（有词与无词的缓存期不同，见 `shared/lyrics.ts#lyricsTtlMs`）。
+- 首屏那首的歌词由站点在拿到「此刻在听」之后按曲目读 `/api/lyrics`；`/api/lyrics`、`/api/motion-artwork` 与 `/api/catalog` 只做按键查询，不回答「此刻」，所以不归 `/api/status/*`。卡片主图的动态封面读 `listening/now` 与最近播放首项里存好的 `motion`，`/api/motion-artwork` 与 `/api/catalog` 供网页播放器使用。
 
 ---
 
-## 5. Web 播放器与「一起听」 — MusicKit
+## 5. Web 播放器与「一起听」 — amcore-hiro-ts
 
-### 访客跟听机制
-- **架构隔离**：访客在前端播放器使用自己的 Apple Music 订阅。站点不中转音频，播放发生在访客浏览器与 Apple CDN 之间。
-- **独立访客 Token 签发**：
-  - 由采集 Worker 的 `GET /api/musickit/token` 动态生成访客 Developer Token（站点域名上经 site Worker 转交）。
-  - 有效期默认 `DEFAULT_TTL_SECONDS`（`shared/musickit-token.ts`），过了「签发 → 到期」的中点自动换新。
-- **双重域名安全闸**：
-  1. 第一道：Worker 检查请求来源是否在 `ALLOWED_ORIGINS` 白名单中：带 `Origin` 看它，浏览器同源请求不带 `Origin` 时按请求自己的源（`shared/http-origins.ts#requestOrigin`）。
-  2. 第二道：签发 JWT 时将当前具体 Origin 写入 Token 的 `origin` 声明中，由 Apple 端负责最终校验，防止 Token 被盗用至非授权站点。
+### 播放链路与零中转架构
+- **客户端解密直播**：网页播放器按需懒加载 `src/lib/hiro-player-engine.ts#HiroPlayerEngine`（基于 `amcore-hiro-ts`），访客无需登录 Apple 账号即可完整播放曲目与「一起听」。
+- **元数据与只读代理分离**：
+  - 专辑、歌单与曲目目录查询走采集 Worker 的 `GET /api/catalog`（`shared/apple-catalog.ts`，请求 `extend=extendedAssetUrls` 一次带回整张专辑/歌单的 `enhancedHls` Master 清单地址），结果走 `APPLE_CACHE` KV 与 `AppleLookups` 缓存。
+  - FairPlay 音频密钥协商只开放采集 Worker 的 `GET /api/player/key`（`workers/collector/src/player-proxy.ts#proxyPlayerKey`，不暴露 `/status`、`/m3u8`、`/classic`），生产经同账号 Service Binding `HIRO_MANAGER` 直连 `hiro-manager` 的具名内部入口 `LyjwpageInternal`（无 API Key、透传访客 IP 执行单 IP 回源并发限制与全局号池兜底，无单日上限、429 不自动封禁），并由 `site` 网关施加独立低 TPS 按 IP 限流（`wrangler.jsonc` 的 `PLAYER_KEY_BURST_LIMIT` / `PLAYER_KEY_MINUTE_LIMIT`），同时按 `ALLOWED_ORIGINS` 校验来源（`shared/http-origins.ts#isAllowedOrigin`）、限定纯音频与 `format=aes128cbc`。
+- **浏览器直连 Apple CDN**：站点 Worker 不中转音频媒体段；播放器直接消费目录返回的 `enhancedHls` 清单，统一请求 AAC 256（回退 HE-AAC，见 `src/lib/hiro-player-quality.ts#STREAM_QUALITY_PRIORITY`），拿到密钥后向 Apple CDN 拉取加密 fMP4 分段，在本地通过 `amcore-hiro-ts` 解密并喂入浏览器原生 `MediaSource` / `ManagedMediaSource` 的 `<audio>` 播放，支持 Sound Check 响度归一化、跨区回退与进度条下方实时音质标注。
 
 ### 同步与防抖算法
 - **四项跟随驱动**：切歌重排队列并按当前偏移起播；主机暂停则跟随暂停；主机续播则对齐播放；主机拖拽进度即刻对齐。

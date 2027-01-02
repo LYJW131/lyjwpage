@@ -189,7 +189,7 @@ ESA 首页不走数据上报通知：`lyjw131.com` 以 `lyjw.me` 为源站，边
 
 「正在听」的补全由采集 Worker 做，core 不请求 Apple：上报入口在提交前请采集 Worker 查好（`Collector.enrichTrack`），命令带着 `enrichment`（含 `null`）交给 `StateCore.commitIngest`，这里原样提交；Mac 存成遥测字段 `musicEnrichment`，HomePod 与播放器存成各自快照的 `enrichment`。回执后的歌词预热与没查出结果的重查也归采集 Worker（见它的 [README](../collector/README.md#apple-music)），重查多查到东西就经 `StateCore.commitEnrichmentPatch` 交来，由 `StateHub.commitEnrichmentPatch` 补写（`src/enrichment-patch.ts`）：与上报同一条串行队列，当前曲目的 `trackKey` 对不上（已换歌）就丢弃；否则按块合并（`mergeEnrichment`）：目录块、动态封面、队列歌曲 ID 各自只在比已存的好时才换，队列部分还要补丁所查的队列（`upcomingKeyOf`）与已存的 `upcomingTracks` 一致，同一首歌期间队列变了就不动队列；没有一块变好就丢弃。写回只改补全字段、不动接收时间，并推一次 `listening-now`。同一曲目的新上报目录没查到时沿用已存的目录与动态封面（`keepEnrichment`），队列歌曲 ID 跟本次上报的队列走。补全结果带 `trackKey`，读取时对不上当前曲目就按未补全处理。`listening/now` 读取与 `listening-now` 推送都只用存好的补全（`candidateFrom`）。最近播放首项的动态封面由采集 Worker 查好放进该项的 `motion`；没查出结果（`undefined`）时沿用同一项已存的那份（`src/stores/apple-music-store.ts`）。
 
-公开 API 为 `/api/status/*`，没有聚合端点（`/api/cards/*` 是给站外 `<img>` 引用的 SVG 卡片，不是状态视图，不进 `STATUS_VIEWS`）；`/api/lyrics`、`/api/motion-artwork`、`/api/musickit/token` 由采集 Worker 回答。site Worker 渲染首页时按卡读各条端点（`src/lib/first-screen.ts`），浏览器挂载后实时卡各自回源一次、之后各端点按各自周期轮询。服务端凭据不进入任何公开响应，没有通用 HTTP 数据库端点。跨域活动脉搏（pulse）的出口是 `GET /api/status/pulse`，见下面一节。
+公开 API 为 `/api/status/*`，没有聚合端点（`/api/cards/*` 是给站外 `<img>` 引用的 SVG 卡片，不是状态视图，不进 `STATUS_VIEWS`）；`/api/lyrics`、`/api/motion-artwork`、`/api/catalog` 与 `/api/player/key` 由采集 Worker 回答。site Worker 渲染首页时按卡读各条端点（`src/lib/first-screen.ts`），浏览器挂载后实时卡各自回源一次、之后各端点按各自周期轮询。服务端凭据不进入任何公开响应，没有通用 HTTP 数据库端点。跨域活动脉搏（pulse）的出口是 `GET /api/status/pulse`，见下面一节。
 
 ## 跨域活动脉搏（Pulse）
 
@@ -418,7 +418,7 @@ AI 模型、验人、对话签名与 issue 提交凭据见 [AI Worker](../ai/REA
 
 外部数据的令牌（GitHub、Cloudflare、PageSpeed）在采集 Worker 上，见 [采集 Worker README](../collector/README.md)。PSN 登录在 `reporters/playstation-reporter` 的数据卷里。
 
-站点配置 `PUBLIC_BACKEND_URL=https://lyjw.me`：浏览器的请求都发往站点域名，实时视图和 `/ws` 由 site Worker 经 Service Binding 转交本 Worker，Apple Music 的三条路径转交采集 Worker，可滞后视图由它直读 KV。所有上报器的目标为
+站点配置 `PUBLIC_BACKEND_URL=https://lyjw.me`：浏览器的请求都发往站点域名，实时视图和 `/ws` 由 site Worker 经 Service Binding 转交本 Worker，Apple Music 路径转交采集 Worker，可滞后视图由它直读 KV。所有上报器的目标为
 上报入口 Worker（`workers/ingress`）在 ingest 域名上的 `/api/ingest/<来源>`，不经过站点。PlayStation 的游戏数据也走这一条：`reporters/playstation-reporter` POST 原始信封。agents-reporter 按 `SITE_URL` 指向的源读 `/api/status/coding/now`，判断 agent 在不在用来调频；server-reporter 节奏固定，PlayStation 按局域网发现包调频；上报器都不读 `/count`。实例清单见 [端点核验记录](../../docs/reporter-endpoints.md)。
 
 提交并推送 main，由 Cloudflare Workers Builds 原生 Git 集成自动部署。
@@ -437,7 +437,7 @@ pnpm dev:local                      # 站点指向本地 Worker
 `pnpm dev:worker` 是一个 `wrangler dev` 进程，由 `scripts/dev-worker.mjs` 拼参数启动（凭据判断见下文）：`workers/dev-router/wrangler.toml`（第一个，拿端口）、
 本目录的 `wrangler.test.toml`、`workers/ai/wrangler.test.toml`、`workers/ingress/wrangler.test.toml` 和 `workers/collector/wrangler.test.toml`。多配置下只有第一个 Worker 有端口，
 dev-router 按路径分发：`/__dev/collector/*` 给采集 Worker 的调试入口（见它的 README），
-`/api/ingest/*` 与 `/api/internal/site-deployed` 给上报入口，Apple Music 的三条路径（`shared/apple-music-paths.ts#APPLE_MUSIC_HTTP_PATHS`）给采集 Worker，其余一切（含 `/ws`）给 core；AI 路由由 core 经 `AI_SERVICE` 交给 ai。各 Worker 共用 `--persist-to`，
+`/api/ingest/*` 与 `/api/internal/site-deployed` 给上报入口，Apple Music 路径（`shared/apple-music-paths.ts#isAppleMusicHttpPath`）给采集 Worker，其余一切（含 `/ws`）给 core；AI 路由由 core 经 `AI_SERVICE` 交给 ai。各 Worker 共用 `--persist-to`，
 `LAG`、`CREDENTIALS` 两个本地 KV 用同一个 id，一边写的另一边读得到；Service Binding 按生产名字
 （`core`、`ai`、`ingress`、`collector`）互相找到，所以本地 core 的名字也是 `core`。
 `curl localhost:8788/cdn-cgi/local/scheduled` 触发的是 dev-router 的 `scheduled`，它让采集 Worker 跑这一分钟到期的任务，并像生产一样调 core 的 `cronRound`；

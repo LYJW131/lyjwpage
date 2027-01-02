@@ -141,7 +141,7 @@ test("自建歌单的资料库封面短暂缺失只短存，资料库恢复后�
   }) as typeof fetch;
 
   try {
-    const credentials = { developerToken: "dev", userToken: "user" };
+    const credentials = { webToken: "web", userToken: "user" };
     const first = await assemble(credentials);
     assert.equal(first.items[0]?.artwork, null);
     assert.equal(libraryCalls, 1);
