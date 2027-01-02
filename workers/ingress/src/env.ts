@@ -10,6 +10,7 @@ export interface Env {
   CORE: CoreBinding;
   COLLECTOR?: CollectorRpc;
   IMAGES: R2Bucket;
+  BEATSABER_PACKS?: R2Bucket;
   LAG?: KVNamespace;
   CREDENTIALS?: KVNamespace;
   HISTORY?: D1Database;

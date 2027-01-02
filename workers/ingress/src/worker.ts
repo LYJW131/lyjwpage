@@ -14,6 +14,7 @@ import { LIMITS_TAG } from "@shared/live-events";
 import { parseClaudeResetCards } from "@shared/vibecoding-limits";
 
 import { authorize } from "./access-auth";
+import { handleBeatSaberPacksRequest, QUEST_PACKS_PATH, QUEST_PACKS_PREFIX } from "./beatsaber-packs";
 import { decompressedBody, readBoundedBody, readBoundedBytes, UnsupportedEncoding } from "./body";
 import { previewWorkerEnabled, type Env } from "./env";
 import { archiveIngest } from "./ingest-archive";
@@ -55,6 +56,10 @@ export async function handleRequest(request: Request, env: Env, ctx: ExecutionCo
 
   if (url.pathname === QUEST_INGEST_PATH) {
     return handleQuestSocket(request, env);
+  }
+
+  if (url.pathname === QUEST_PACKS_PATH || url.pathname.startsWith(QUEST_PACKS_PREFIX)) {
+    return handleBeatSaberPacksRequest(request, env);
   }
 
   if (url.pathname === OTLP_INGEST_PATH) {

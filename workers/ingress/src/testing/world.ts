@@ -31,7 +31,7 @@ const JWKS = JSON.stringify({ keys: [{ kty, n, e, kid: "local-dev" }] });
 
 const b64url = (data: Uint8Array | string) => Buffer.from(typeof data === "string" ? new TextEncoder().encode(data) : data).toString("base64url");
 
-async function jwt(clientId: string): Promise<string> {
+export async function jwt(clientId: string): Promise<string> {
   const now = Math.floor(Date.now() / 1000);
   const head = `${b64url(JSON.stringify({ alg: "RS256", kid: "local-dev" }))}.${b64url(JSON.stringify({
     aud: [AUD], iss: DEV_ACCESS_ISSUER, iat: now, exp: now + 600, common_name: clientId, type: "app",
@@ -59,6 +59,7 @@ type Setup = {
   refresh?: CollectorRpc["refresh"];
   enrichTrack?: CollectorRpc["enrichTrack"];
   collector?: boolean;
+  packsBucket?: R2Bucket;
 };
 
 export function world(setup: Setup = {}) {
@@ -108,6 +109,7 @@ export function world(setup: Setup = {}) {
     CORE: core,
     ...(setup.collector === false ? {} : { COLLECTOR: collector }),
     IMAGES: { head: async (key: string) => { calls.heads.push(key); return {}; } } as unknown as R2Bucket,
+    ...(setup.packsBucket ? { BEATSABER_PACKS: setup.packsBucket } : {}),
     LAG: lag as unknown as KVNamespace,
     CREDENTIALS: credentials as unknown as KVNamespace,
     HISTORY: history as unknown as D1Database,
