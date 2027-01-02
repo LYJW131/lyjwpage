@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useId, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import { ExternalLink, Loader2, Pause, Play, SkipBack, SkipForward, X } from "lucide-react";
 
 import { MODAL_ACTION_CLASS, Modal } from "@/components/ui/modal";
@@ -8,6 +8,7 @@ import { PlayerCover } from "@/components/web-player/player-cover";
 import { PlayerLyrics } from "@/components/web-player/player-lyrics";
 import { SyncPlaybackButton } from "@/components/web-player/sync-playback-button";
 import type { WebPlayer } from "@/hooks/use-web-player";
+import { createTrackRowPreloader } from "@/lib/track-preload";
 import { cn } from "@/lib/utils";
 import {
   computePlaylistHeight,
@@ -107,6 +108,18 @@ export function WebPlayerDialog({ player }: { player: WebPlayer }) {
   const isDraggingRef = useRef(false);
   const seekingTargetMsRef = useRef<number | null>(null);
   const seekTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const { preloadTrack } = player;
+
+  const rowPreloader = useMemo(
+    () => createTrackRowPreloader({ onPreload: preloadTrack }),
+    [preloadTrack],
+  );
+
+  useEffect(() => {
+    return () => {
+      rowPreloader.cancel();
+    };
+  }, [rowPreloader, player.item?.id]);
 
   const item = player.item;
   const isItemActive = player.isItemActive;
@@ -395,6 +408,9 @@ export function WebPlayerDialog({ player }: { player: WebPlayer }) {
                           key={`${song.id}:${index}`}
                           type="button"
                           onClick={() => player.playAt(index)}
+                          onPointerEnter={(e) => rowPreloader.onPointerEnter(song, e.pointerType, isCurrent)}
+                          onPointerLeave={() => rowPreloader.onPointerLeave()}
+                          onPointerDown={(e) => rowPreloader.onPointerDown(song, e.pointerType, isCurrent)}
                           className="flex h-8 w-full items-center gap-2 px-1 py-1.5 text-left text-sm transition-colors hover:bg-surface-hover"
                         >
                           <span className="label-mono w-5 shrink-0 text-muted-foreground">
