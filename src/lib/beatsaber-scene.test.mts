@@ -13,7 +13,7 @@ import { LiveAudioEngine } from '@/components/beatsaber/scene/audio.js';
 import { BloomFogPipeline } from '@/components/beatsaber/scene/bloomfog.js';
 import { readBombs, withChartBombs } from '@/components/beatsaber/scene/bombs.js';
 import { buildChainLayout } from '@/components/beatsaber/scene/chains.js';
-import { ScoreTimeline, describeEvent } from '@/components/beatsaber/scene/hud.js';
+import { ScoreTimeline, describeEvent, formatBpm } from '@/components/beatsaber/scene/hud.js';
 import { mountScene, preloadSceneAssets } from '@/components/beatsaber/scene/index.js';
 import { emptyScore, scoreChunk, scoreEvent } from '@/components/beatsaber/scene/score.js';
 import {
@@ -327,4 +327,13 @@ test('Three.js note, chain link, arc geometries, BloomFog, and BeatSaberStage ke
   stage.build('BillieEnvironment', [{ geometry: { type: 'Cube' } }]);
   assert.equal(stage.hasCustomChroma, true);
   assert.equal(stage.stageMeshCount, 1);
+});
+
+test('formatBpm trims float32 precision tails while keeping clean decimals', () => {
+  assert.equal(formatBpm(192.031005859375), '192');
+  assert.equal(formatBpm(130), '130');
+  assert.equal(formatBpm(172.500001), '172.5');
+  assert.equal(formatBpm(0), '');
+  assert.equal(formatBpm(NaN), '');
+  assert.equal(formatBpm(undefined), '');
 });

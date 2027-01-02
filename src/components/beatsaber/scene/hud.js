@@ -86,6 +86,13 @@ function text(el, value) {
   if (el.textContent !== s) el.textContent = s;
 }
 
+export function formatBpm(bpm) {
+  const num = Number(bpm);
+  if (!Number.isFinite(num) || num <= 0) return '';
+  const rounded = Number(num.toFixed(1));
+  return rounded > 0 ? String(rounded) : '';
+}
+
 export function describeEvent(e) {
   if (!('et' in e)) return 'WALL HIT';
   if (e.et === 3) return 'BOMB';
@@ -267,7 +274,7 @@ export class LiveHud {
     const title = song ? song.songName || 'Unknown Track' : 'Beat Saber Live';
     const artist = song?.artist || '';
     const mapper = song?.mapper || '';
-    const bpm = song?.bpm;
+    const bpm = formatBpm(song?.bpm);
     const mode = song?.mode && song.mode !== 'Standard' ? song.mode : '';
     const diff = song?.difficulty === 'ExpertPlus' ? 'Expert+' : song?.difficulty || '';
     text(n['song-title'], title);
