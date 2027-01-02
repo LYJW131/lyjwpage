@@ -443,12 +443,22 @@
   transform: translateX(-50%) translateY(-4px);
   z-index: 10;
   pointer-events: none;
-  padding: 5px 14px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  max-width: calc(100% - 28px);
+  padding: 7px 14px;
   border-radius: 999px;
+  backdrop-filter: blur(12px) saturate(140%);
+  -webkit-backdrop-filter: blur(12px) saturate(140%);
   font-family: var(--bs-mono);
   font-size: 12.5px;
   font-weight: 700;
+  line-height: 1;
   letter-spacing: 0.03em;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
   opacity: 0;
   transition:
     opacity 0.14s ease,
@@ -479,9 +489,11 @@
   transform: translate(-50%, -50%);
   z-index: 12;
   pointer-events: none;
+  max-width: calc(100% - 28px);
   padding: 10px 18px;
   border-radius: 999px;
   font-size: 13px;
+  white-space: nowrap;
   color: var(--bs-fg);
   display: flex;
   align-items: center;
@@ -826,7 +838,11 @@
   }
 
   .bs-host #alert-pill {
-    top: 21%;
+    top: 172px;
+    max-width: calc(100% - 24px);
+    padding: 6px 12px;
+    font-size: 11px;
+    letter-spacing: 0.02em;
   }
 }
 
@@ -877,7 +893,7 @@
   }
 
   .bs-host #alert-pill {
-    top: 25%;
+    top: 116px;
   }
 }
 
