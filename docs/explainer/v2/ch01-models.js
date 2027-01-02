@@ -255,7 +255,7 @@
     add(gBox(1440, 366, 42, 110, 8, 40, P.lilac));
   }
 
-  const CONTS = [P.coral, P.butter, P.sky];
+  const CONTS = [P.coral, P.butter];
   function tokyo() {
     const z = TOKYO.z;
     add(gBox(2110, -440, z, 280, 250, 12, P.cream));

@@ -111,7 +111,7 @@
   { "q": "iPhone 的健康数据是怎么传上来的", "status": ["none"], "doc": ["macHub", "iosApp"] },
   { "q": "iOS app 有哪些小组件", "status": ["none"], "doc": ["iosApp"] },
   { "q": "PlayStation 的在线状态怎么拿到的", "status": ["none"], "doc": ["playstationReporter"] },
-  { "q": "Quest 的游戏状态是怎么来的", "status": ["none"], "doc": ["discordReporter"] },
+  { "q": "Quest 的游戏状态是怎么来的", "status": ["none"], "doc": ["ingressWorker", "apiWorker"] },
   { "q": "Emby 观看记录怎么上报", "status": ["none"], "doc": ["embyReporter"] },
   { "q": "服务器流量是怎么采集的", "status": ["none"], "doc": ["serverReporter"] },
   { "q": "agent 额度是怎么抓的", "status": ["none"], "doc": ["agentsReporter"] },

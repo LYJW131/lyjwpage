@@ -10,7 +10,7 @@
 - `src/index.ts`：默认 Worker 入口；`src/cron-round.ts`：定时一轮（每 `CRON_HEARTBEAT_EVERY_MINUTES` 分钟一轮，时刻表 `src/cron-heartbeat.ts#CRON_SCHEDULE`；pulse 归档，每几轮顺带做一次断流检测，见下文「断流告警」）。本 Worker 不挂 Cloudflare cron（`wrangler.toml` 的 `crons = []`，理由写在那里），采集 Worker 每分钟调 `StateCore.cronRound(scheduledTime)`，`src/cron-heartbeat.ts#cronSlot` 把它归进时刻表的一格，`StateHub.claimCronSlot` 让每格只跑第一次调用（排定的那一分钟被 Cloudflare 晚投或漏投时，这一格里后面到达的任一调用补上；晚过一整格才到的投递只能补它到达时所在的格）；`src/origin-worker.ts` 负责 WebSocket 接入、人头数和公开 HTTP。
 - `src/state-core.ts`：对内的 RPC 入口 `StateCore`（契约 `shared/state-core.ts`），上报入口和采集 Worker 经 Service Binding 调：
   `ready()`（恒为 `true`，契约只加不改而保留）、`commitIngest(command)`（prepare 好的上报进 StateHub，效果在这里派发）、`broadcastVersion()`、`audience()`、
-  `playstationPower()`、`appleDeveloperToken()`（core 不持有 Apple 私钥，恒抛错；契约只加不改而保留）、`commitRecentlyPlayed()`、`commitRecentTracks()`、`commitEnrichmentPatch(patch)`（采集 Worker 回执后重查到的补全，按 `trackKey` 补写）、`revalidate()`、`cronRound(scheduledTime)`（采集 Worker 每分钟驱动的定时一轮，见上一条）。
+  `playstationPower()`、`appleDeveloperToken()`（core 不持有 Apple 私钥，恒抛错；契约只加不改而保留）、`commitRecentlyPlayed()`、`commitRecentTracks()`、`commitEnrichmentPatch(patch)`（采集 Worker 回执后重查到的补全，按 `trackKey` 补写）、`revalidate()`、`cronRound(scheduledTime)`（采集 Worker 每分钟驱动的定时一轮，见上一条）。私有 `StateCore.fetch` 仅接收 `GET https://core/quest` 的 WebSocket 升级，交给 `BeatSaberRoom` 的上报端。
 - `src/live-census.ts`：推送房间的两个人头数（开着 / 可见）怎么数，纯函数；房间 `LivePushRoom` 在 `src/origin-worker.ts`。
 - `src/ingest-handlers.ts`、`src/stores/`：上报的 StateHub 提交阶段，按来源分发；`src/phone-telemetry.ts`、`src/homepod-ingest.ts` 组合设备信封。
   准备阶段（收敛、校验、Emby 的 R2 HEAD）在根目录 `shared/ingest/`，跑在上报入口；这里只 `import type` 命令的类型（eslint 挡住值导入）。
@@ -33,6 +33,7 @@
 | 方法 | 路径 | 用途 |
 | --- | --- | --- |
 | GET | `/ws?visible=1\|0` | 浏览器接收事件推送的 WebSocket，页面开着就一直挂着；切可见性时发 `visible` / `hidden`；使用 `ALLOWED_ORIGINS` 校验来源 |
+| GET（`Upgrade: websocket`） | `/api/beatsaber/live` | Beat Saber 只读观战流。来源必须匹配 `ALLOWED_ORIGINS`，不接受查询参数。连接和晚加入时的追帧见下文「Beat Saber 观战」 |
 | GET | `/count` | `{ ok, connections, online }`：开着的页面数与此刻可见的页面数 |
 | POST | `/api/chat` | 经 `AI_SERVICE` 转发首页对话，见 [AI Worker](../ai/README.md#首页对话) |
 | POST | `/mcp` | 经 `AI_SERVICE` 转发公开 MCP，见 [AI Worker](../ai/README.md#mcp) |
@@ -373,7 +374,7 @@ cron 心跳与 `HEAD /api/version` 在线探测都不经过数据链路，上报
 
 | 来源（`freshness.source`） | 读哪里 | 时刻字段 | 阈值 |
 | --- | --- | --- | --- |
-| `quest` | StateHub `questMirror` | `observedAt` | `shared/quest.ts#QUEST_STALE_MS`，判法就是 `questNow` 的 `available` |
+| `quest` | StateHub `questMirror` | `observedAt` 与 `receivedAt` 中较早的一个 | 仅在 `playing` 非空且超过 `shared/quest.ts#QUEST_STALE_MS` 时告警。已退出游戏的头显无需持续上报 |
 | `playstation` | StateHub `presenceMirror` | `observedAt` | `shared/freshness.ts#PLAYSTATION_STALE_MS` |
 | `emby` | StateHub `resumeMirror`（续播列表，上报器至少每 `FULL_PUSH_INTERVAL_MS` 整推一次） | `at` | `shared/emby-store.ts#RESUME_STALE_MS` |
 | `server` | LAG `server:v1` | `updatedAt` | `SERVER_STALE_MS` |
@@ -407,7 +408,7 @@ StateHub 的三条用一次 `publicRead` 批量读，键取各 mirror 的 `key`�
 
 `wrangler.toml` 中配置公开变量 `STORAGE_PREFIX`、`ALLOWED_ORIGINS`（响应里的图片地址是 `/img/<对象键>` 同源路径，Worker 不配交付域，
 回源 R2 由 site Worker 的 `/img` 路由和 ESA 负责，见根 README「图片」；上报器直传图片那个桶的 HEAD 在上报入口），
-以及 `LIVE_PUSH` 与 `STATE` 两个 Durable Object 绑定（迁移只追加新 tag，不改旧的）。`LAG` KV 绑定见 `shared/lag.ts`，这里只读（唯一例外是 cron 写断流检测的翻转状态 `freshness-watch:v1`，见「断流告警」）；`HISTORY` 是长期归档用的 D1 库 `lyjwpage-history`（这里写 Pulse 事实表，收下奖杯信封后写 `trophies`；限额两张表也在这里经归档写，其余上报的那几张表由上报入口写，站点部署由采集 Worker 写，见上文「长期归档（D1）」），
+以及 `LIVE_PUSH`、`STATE` 与 `BEAT_SABER`（`BeatSaberRoom`，`apac`，承载 Beat Saber 一源多观众实时流）三个 Durable Object 绑定（迁移只追加新 tag，不改旧的）。`LAG` KV 绑定见 `shared/lag.ts`，这里只读（唯一例外是 cron 写断流检测的翻转状态 `freshness-watch:v1`，见「断流告警」）；`HISTORY` 是长期归档用的 D1 库 `lyjwpage-history`（这里写 Pulse 事实表，收下奖杯信封后写 `trophies`；限额两张表也在这里经归档写，其余上报的那几张表由上报入口写，站点部署由采集 Worker 写，见上文「长期归档（D1）」），
 几乎只增不删（活动桶按权威范围替换），公开读路径不读它，建表只在 `migrations/` 里，部署带这个绑定的版本**之前**先手动应用一次
 （命令见 [长期归档](../../docs/state-storage.md#长期归档d1)，Workers Builds 不跑迁移），
 边界与回滚见 [Worker 数据后端与首屏缓存](../../docs/state-storage.md)。
@@ -494,7 +495,7 @@ SQLite 空状态、迁移与权限见 [后端架构](../../docs/state-storage.md
 
 ## Durable Object 迁移
 
-迁移只追加新 tag、不改旧的，`wrangler.toml` 的既有迁移链必须保留；`v1-transfer-from-api` 从旧 `api` Worker 接管 `StateHub`、`LivePushRoom` 的命名空间，保留对象 ID 与数据，不能通过删除类或创建空命名空间代替。AI 的 `ChatQuota`、`AnthropicEgress` 归 AI Worker。
+迁移只追加新 tag、不改旧的，`wrangler.toml` 的既有迁移链必须保留；`v1-transfer-from-api` 从旧 `api` Worker 接管 `StateHub`、`LivePushRoom` 的命名空间，保留对象 ID 与数据，不能通过删除类或创建空命名空间代替。`BeatSaberRoom`（绑定 `BEAT_SABER`）有自己的迁移和命名空间。AI 的 `ChatQuota`、`AnthropicEgress` 归 AI Worker。
 
 ## 外部数据卡片（可滞后层）
 
@@ -588,4 +589,18 @@ misaka-jp 上的 server-reporter 与 agents-reporter 每封报文顶上带一个
 
 ## Quest 实时游戏状态
 
-`/api/status/quest/now` 从 StateHub SQLite 读取最新 Quest 快照。`available` 区分可信空闲与断流，陈旧窗口由 `shared/quest.ts#QUEST_STALE_MS` 定义；过期保留观测时刻，`playing` 返回空值。上报带的 `discordStatus`（Discord 账号的在线状态）只存不出：公开快照与推送都不带，它单独变化也不推送。内容变化或断流后的恢复发送 `quest-now`，普通心跳仅更新存储；按 `observedAt` 拒绝旧值与重复报告。首页的 Now Playing 卡读这个视图，「在玩」有无切换时失效首屏标签 `quest-now`。游戏道（Pulse 的 `gaming`）由 PlayStation 与 Quest 合并写入（`src/stores/quest.ts`、`src/stores/playstation.ts`）：Quest 在玩时记 Quest 的游戏（`shared/pulse-timeline.ts#questGamingFacts`，`titleId` 带 `quest:` 前缀），这期间 PS 的上报不改写游戏道；Quest 从在玩变为不在玩时交还 PS 的状态，PS 也已过期就记离线；其余时候游戏道只由 PS 写。上报入口与信封见 [Ingress](../ingress/README.md#quest-实时游戏状态)。
+`/api/status/quest/now` 从 StateHub SQLite 读取最新 Quest 快照。`available` 区分可信空闲与断流，陈旧窗口由 `shared/quest.ts#QUEST_STALE_MS` 定义；过期保留观测时刻，`playing` 返回空值。BeatSaberLive 上报的前台状态独立于歌曲状态，暂停、退回选曲菜单都保留在玩卡片。内容变化或断流后的恢复发送 `quest-now`，普通心跳仅更新存储；按 `observedAt` 拒绝旧值与重复报告。首页的 Now Playing 卡读这个视图，「在玩」有无切换时失效首屏标签 `quest-now`。游戏道（Pulse 的 `gaming`）由 PlayStation 与 Quest 合并写入（`src/stores/quest.ts`、`src/stores/playstation.ts`）：Quest 在玩时记 Quest 的游戏（`shared/pulse-timeline.ts#questGamingFacts`，`titleId` 带 `quest:` 前缀），这期间 PS 的上报不改写游戏道；Quest 从在玩变为不在玩时交还 PS 的状态，PS 也已过期就记离线；其余时候游戏道只由 PS 写。上报入口见 [Ingress](../ingress/README.md#quest-实时游戏状态)。
+
+## Beat Saber 观战
+
+`BeatSaberRoom` 允许一台头显同时向多个观众推流。上报端只走私有 Service Binding。观众在 `/api/beatsaber/live` 收到 `snapshot` 和本局已有的判定，再收到近期姿态的二进制追帧。公开端不能切换身份、发起新局或提交判定。
+
+WebSocket v2 的姿态批次有 28 字节小端包头，类型 1 表示实时帧，类型 2 表示追帧。每帧有 23 个单精度浮点数，依次为歌曲时间（秒）、帧率、头部与左右手的位置和四元数。JSON 消息中，`session_start` 的可选 `environment.chart` 只用于预先画出物体与灯光。计分使用 `notes` 和对应的 `notePatches`。
+
+前台状态和单局状态分开处理。仅连接上报端不会产生在玩记录。回到菜单时结束单局，前台心跳仍能维持 Quest 在玩状态。明确退后台或断线超时后，房间通过原有 Quest 写入路径收起在玩状态。即使房间已休眠，在线观众仍会收到本局结束通知。
+
+首页沿用已有 Quest 在玩卡片。打歌或暂停时显示歌名与难度，回到菜单时仅保留游戏名、游戏图和从应用进入前台起算的时长。卡片没有跳转链接。
+
+打歌或暂停时，有封面的曲目会让 `QuestPlaying.largeImageUrl` 指向 `GET /api/beatsaber/cover/<32 位小写十六进制标识>`。标识由当前会话和封面共同决定。房间只在内存中保留这首歌的 JPEG，原图上限 96 KiB。换歌或退出后，旧地址在源站返回 404。回到菜单、没有图片或图片加载失败时使用站内[游戏封面](../../public/quest/beat-saber.webp)，图片来自 [Meta 的 Beat Saber 游戏状态图](https://www.oculus.com/rich_presence/image/2448060205267927/)。导出 Quest 卡片时，site 经 core 绑定读取同一张歌曲封面，读取中断或过期时内联游戏图。
+
+房间把前台、暂停、会话标识、歌名、难度、封面路径和退场重试时刻写入自己的 SQLite。休眠会释放谱面、判定、姿态和封面字节。仍在曲中时，房间请求头显重连并重新发送开曲信息。首页写入按顺序在后台执行，避免等候 StateHub 时阻塞姿态转发。

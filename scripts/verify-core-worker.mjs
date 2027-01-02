@@ -12,6 +12,7 @@ import { gzipSync } from 'node:zlib';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { stripVTControlCharacters } from 'node:util';
 import { createDevAccess } from './dev-access.mjs';
+import { verifyQuestLive } from './verify-core-quest.ts';
 
 const root = resolve(import.meta.dirname, '..');
 const require = createRequire(join(root, 'workers/core/package.json'));
@@ -74,12 +75,13 @@ try {
     compatibility_date: '2025-02-14', compatibility_flags: ['nodejs_compat', 'nodejs_compat_populate_process_env', 'enable_request_signal'],
     vars: {
       STORAGE_PREFIX: 'isolated-verify',
-      ALLOWED_ORIGINS: '',
+      ALLOWED_ORIGINS: 'https://lyjw.me',
       DEV_OVERRIDES: 'true',
     },
     durable_objects: { bindings: [
       { name: 'LIVE_PUSH', class_name: 'LivePushRoom' },
       { name: 'STATE', class_name: 'StateHub' },
+      { name: 'BEAT_SABER', class_name: 'BeatSaberRoom' },
     ] },
     services: [
       { binding: 'DEV_OVERRIDE_READER', service: 'isolated-core', entrypoint: 'DevOverrideReader' },
@@ -89,6 +91,7 @@ try {
     migrations: [
       { tag: 'v1', new_sqlite_classes: ['LivePushRoom'] },
       { tag: 'v3', new_sqlite_classes: ['StateHub'] },
+      { tag: 'v4', new_sqlite_classes: ['BeatSaberRoom'] },
     ],
     kv_namespaces: [lag],
   };
@@ -313,13 +316,14 @@ export default { fetch(request, env) {
   const events = [];
   const onlineSeen = () => events.filter(e => e.type === 'online').map(e => e.payload.online);
   const audience = async () => (await (await fetch(`${worker}/count`)).json());
-  const background = new WebSocket(`${worker.replace('http:', 'ws:')}/ws?visible=0`);
+  const siteOriginHeaders = { Origin: 'https://lyjw.me' };
+  const background = new WebSocket(`${worker.replace('http:', 'ws:')}/ws?visible=0`, { headers: siteOriginHeaders });
   const backgroundSeen = [];
   background.addEventListener('message', e => { if (e.data !== 'pong') backgroundSeen.push(JSON.parse(e.data)); });
   await once(background, 'open');
   await eventually(async () => assert.deepEqual(backgroundSeen, [{ type: 'online', payload: { online: 0 } }]));
   assert.deepEqual(await audience(), { ok: true, connections: 1, online: 0 });
-  socket = new WebSocket(`${worker.replace('http:', 'ws:')}/ws?visible=1`);
+  socket = new WebSocket(`${worker.replace('http:', 'ws:')}/ws?visible=1`, { headers: siteOriginHeaders });
   socket.addEventListener('message', e => { if (e.data !== 'pong') events.push(JSON.parse(e.data)); });
   await once(socket, 'open');
   await eventually(async () => assert.deepEqual(onlineSeen(), [1]));
@@ -344,36 +348,7 @@ export default { fetch(request, env) {
   assert.equal((await post(worker, '/publish', { type: 'presence', payload: null })).status, 404);
   assert.equal((await post(worker, '/api/ingest/homepod', {}, 'wrong')).status, 401);
   assert.equal((await post(worker, '/api/ingest/constructor', {})).status, 404);
-  const questAt = Date.now();
-  const questReport = (at, playing) => ({ version: 1, presence: { observedAt: at, discordStatus: 'online', playing } });
-  const questGame = { name: 'Isolated Quest game', platform: 'meta_quest', applicationId: '123' };
-  const sendQuest = body => fetch(`${worker}/api/ingest/quest`, {
-    method: 'POST', headers: { ...questHeaders, 'content-type': 'application/json' }, body: JSON.stringify(body),
-  });
-  const questHeaders = await access.headers(questClient);
-  assert.equal((await fetch(`${worker}/api/ingest/quest`, {
-    method: 'POST', headers: { ...await access.headers(macClient), 'content-type': 'application/json' }, body: JSON.stringify(questReport(questAt, questGame)),
-  })).status, 403);
-  const questReceipt = await sendQuest(questReport(questAt, questGame));
-  assert.equal(questReceipt.status, 202);
-  assert.equal((await questReceipt.json()).data.changed, true);
-  await eventually(async () => assert.equal(events.filter(e => e.type === 'quest-now').length, 1));
-  const heartbeatReceipt = await sendQuest(questReport(questAt + 1000, questGame));
-  assert.equal((await heartbeatReceipt.json()).data.changed, false);
-  const oldReceipt = await sendQuest(questReport(questAt, null));
-  assert.equal((await oldReceipt.json()).data.changed, false);
-  const questState = (await (await fetch(`${worker}/api/status/quest/now`)).json()).data;
-  assert.equal(questState.available, true);
-  assert.equal(questState.playing.name, questGame.name);
-  assert.equal(questState.observedAt, questAt + 1000);
-  assert.equal((await sendQuest(questReport(questAt + 2000, { ...questGame, platform: 'ps5' }))).status, 400);
-  assert.equal((await sendQuest(questReport(questAt + 2000, null))).status, 202);
-  await eventually(async () => assert.equal(events.filter(e => e.type === 'quest-now').length, 2));
-  assert.equal((await (await fetch(`${worker}/api/status/quest/now`)).json()).data.playing, null);
-  for (const path of ['/api/ingest/mac', '/api/ingest/agents']) {
-    assert.equal((await fetch(`${worker}${path}`, { method: 'POST', headers: { ...questHeaders, 'content-type': 'application/json' }, body: '{}' })).status, 403);
-  }
-  console.log('PASS: Quest dedicated Access permission → DO state → current endpoint and change-only WebSocket events; heartbeats and old reports do not broadcast');
+  await verifyQuestLive({ worker, access, questClient, macClient, siteOriginHeaders, events, notices, eventually });
   const invalidEnvelope = await post(worker, '/api/ingest/mac', {});
   assert.equal(invalidEnvelope.status, 400);
   assert.deepEqual(await invalidEnvelope.json(), { ok: false, error: '上报数据无效或处理失败' });

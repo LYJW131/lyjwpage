@@ -256,8 +256,12 @@
   - 是什么：three.js 是浏览器里的 WebGL 3D 库；提示词合集里的 three.js / WebGL 条目点名要的是柔和阴影、环境光遮蔽、雾和景深、轮廓光、`MeshStandardMaterial`、按材质合并静态网格与实例化，另有一条「isometric floating mini-world」。
   - 取了什么：从合集取柔和阴影、景深、轮廓光、低金属度的 `MeshStandardMaterial`、按材质合并静态网格（`mergeGeometries`）与实例化（`InstancedMesh`）、悬空小岛这几样；从官方文档取共用 WebGL 上下文（`WebGLRenderer` 的 `context` 选项加 `resetState()`，和片子自己的 WebGL2 管线轮流画）、`PCFShadowMap` 加 `shadow.radius` 的软阴影、带 `DepthTexture` 的半精度多重采样渲染目标、`RoundedBoxGeometry` 的圆角方块。光是暖色主光、冷色补光和轮廓光，相机视角 26° 的小透视；景深（移轴感）和远处的雾在自己的合成着色器里按深度做，环境光遮蔽用地面贴图上糊开的脚印假装。字、牌子和标注不进 3D，锚点从 3D 投影到 2D 层上画（`docs/explainer/v2/CONVENTIONS.md` 的第 01 章例外）。
   - 不借：屏幕空间环境光遮蔽（SAO / GTAO）、环境贴图与反射：片子在 SwiftShader 上渲染，单帧要压在约 1 秒内，这几样没测过耗时，先不上；卡通描边、着色器水面：和粉彩平涂的画风相反。
-  - 站点上另用在深色模式的青子立绘与施法场景：npm 包 `three`（0.186.1），只取 `WebGLRenderer`、`ShaderMaterial`、离屏渲染目标（前景 4 倍采样）和自己算的偏轴透视（`Matrix4#makePerspective`）；没用灯光、阴影、`MeshStandardMaterial`，打光写在着色器里，画风是平涂的插画。
-  - 状态：试用，讲解动画用在第 01 章（第 10 章回顾第 01 章的那一站借同一个世界）；站点上落在 `src/components/space-backdrop/aoko-stage.ts`、`src/components/space-backdrop/aoko-gl.ts`、`src/components/space-backdrop/aoko.ts` 及同目录的 `aoko-*.ts`，按下秘技才动态加载。按 three 0.186.1 打成 IIFE 的 `window.THREE`，重建命令见 `docs/explainer/README.md`。落在 `docs/explainer/v2/vendor/three-entry.mjs`、`docs/explainer/v2/vendor/three.min.js`、`docs/explainer/v2/ch01-world.js`、`docs/explainer/v2/ch01-models.js`、`docs/explainer/v2/ch01-dial.js`、`docs/explainer/v2/ch10-relay.js`。
+  - 站点上另用在深色模式的青子立绘与施法场景：npm 包 `three`（0.186.1），只取 `WebGLRenderer`、`ShaderMaterial`、离屏渲染目标（前景 4 倍采样）和自己算的偏轴透视（`Matrix4#makePerspective`）；没用灯光、阴影、`MeshStandardMaterial`，打光写在着色器里，画风是平涂的插画。独立实验页 `/beatsaber` 也复用同一份 `three` 0.186.1 依赖，按需动态加载 3D 只读观战场景。
+  - 状态：试用，讲解动画用在第 01 章（第 10 章回顾第 01 章的那一站借同一个世界）；站点上落在 `src/components/space-backdrop/aoko-stage.ts`、`src/components/space-backdrop/aoko-gl.ts`、`src/components/space-backdrop/aoko.ts` 及同目录的 `aoko-*.ts`（按下秘技才动态加载）与 `/beatsaber` 独立实验页场景模块（无主页入口）。按 three 0.186.1 打成 IIFE 的 `window.THREE`，重建命令见 `docs/explainer/README.md`。落在 `docs/explainer/v2/vendor/three-entry.mjs`、`docs/explainer/v2/vendor/three.min.js`、`docs/explainer/v2/ch01-world.js`、`docs/explainer/v2/ch01-models.js`、`docs/explainer/v2/ch01-dial.js`、`docs/explainer/v2/ch10-relay.js`。
+- **Supermedium 3D 音游观战静态资源**（MIT 许可，`Copyright © 2018 Supermedium`，随附 MIT 授权声明文件）
+  - 是什么：采用 MIT 协议发布的开源 3D 音游观战模型（方块、箭头、圆点、炸弹、链条、激光、基础舞台与头显模型）、贴图与基础交互音效素材。
+  - 取了什么：仅选用随附 MIT 许可的 3D 模型、贴图与基础交互音效用于 `/beatsaber` 独立实验页的只读观战画面；不复制官方游戏文件，不下载歌曲或 BeatSaver zip，不发布或上传原曲音频、整谱或原始录像。
+  - 状态：采用。落在 `/beatsaber` 实验页静态资源与 3D 观战场景模块（架构与契约见 [遥测与实时状态子系统](./telemetry-subsystems.md#15-meta-quest-与-beat-saber-实时遥测与观战)）。
 - **[Bandwidth-efficient rendering](https://community.arm.com/cfs-file/__key/communityserver-blogs-components-weblogfiles/00-00-00-20-66/siggraph2015_2D00_mmg_2D00_marius_2D00_slides.pdf)**（Marius Bjørge，ARM，SIGGRAPH 2015）里的 dual filter 模糊（常称 dual Kawase）
   - 是什么：泛光用的模糊：逐级降一半分辨率、每级四个对角采样，再逐级放大、每级八个采样，比高斯模糊省带宽。
   - 取了什么：降采样、升采样两组采样位置照抄，升采样时把同级的降采样结果加回来，五级相加当泛光；只糊前景层。
@@ -277,6 +281,14 @@
   - 是什么：DO 和普通 Worker 怎么分工。
   - 取了什么：依赖旧状态、要与原子更新一起做的计算留在 DO；参数处理、展示计算、第三方请求等放到普通 Worker。
   - 状态：采用。现状落在 [state-storage.md](./state-storage.md)（`StateHub` 只做串行合并与公开读批次，取数和展示在普通 Worker）；取舍依据见审计快照 [do-execution-audit.md](./do-execution-audit.md)。
+- **[Workers WebSockets](https://developers.cloudflare.com/workers/runtime-apis/websockets/)** 与 **[Durable Objects WebSockets](https://developers.cloudflare.com/durable-objects/best-practices/websockets/)**（Cloudflare 文档）
+  - 是什么：Cloudflare Workers 转发 WebSocket 升级请求以及 Durable Objects 承载有状态 WebSocket 房间（含 Hibernation API）的官方文档。
+  - 取了什么：全站实时事件推送使用 `LivePushRoom` 的可休眠 WebSocket；Meta Quest Beat Saber 统一遥测由上报入口鉴权后经 Service Binding `CORE.fetch` 将 `/api/ingest/quest` 的 WebSocket 升级直通 core 私有 `StateCore.fetch`，在独立 DO `BeatSaberRoom`（`apac`）内做一源多观众实时广播并服务同源公开只读 `/api/beatsaber/live`，原始姿态帧只留内存、不持久化。
+  - 状态：采用。落在 [workers/ingress/README.md](../workers/ingress/README.md#quest-实时游戏状态)、[workers/core/README.md](../workers/core/README.md#quest-实时游戏状态) 与 [telemetry-subsystems.md](./telemetry-subsystems.md#15-meta-quest-与-beat-saber-实时遥测与观战)。
+- **[Cloudflare Access Service Tokens](https://developers.cloudflare.com/cloudflare-one/access-controls/service-credentials/service-tokens/)**（Cloudflare 文档）
+  - 是什么：Cloudflare Zero Trust 面向非交互式服务间请求的长期凭据规范，请求携带标准双头 `CF-Access-Client-Id` 与 `CF-Access-Client-Secret` 过边缘校验，放行后向源站透传 `Cf-Access-Jwt-Assertion` JWT。
+  - 取了什么：外部上报入口（HTTP POST、OTLP 与 `/api/ingest/quest` WebSocket 握手）统一采用 Access service token 鉴权，不再使用共享 Bearer 密钥；ingress 再按 JWT 里的 `common_name` 查权限表限定可写来源。
+  - 状态：采用。落在 `workers/ingress/src/access-auth.ts` 与 `workers/ingress/wrangler.toml#ACCESS_CLIENTS`（详见 [workers/ingress/README.md](../workers/ingress/README.md#鉴权)）。
 - **[Workers Builds 的 GitHub 集成](https://developers.cloudflare.com/workers/ci-cd/builds/git-integration/github-integration/)** 与 **[Preview 的 Service Binding](https://developers.cloudflare.com/workers/previews/resources/#service-bindings)**（Cloudflare 文档）
   - 是什么：Worker 原生 Git 部署，以及分支预览里的绑定行为。
   - 取了什么：Worker 只走 Workers Builds，不在 Actions 里发布；预览的 Service Binding 指向目标 Worker 的生产部署，所以分支上试新后端要走 Worker 分支预览。
@@ -454,3 +466,7 @@
   - 是什么：Anthropic 的随机对照实验：学新库时把活整个交给 AI 的人掌握得差，边做边问概念、要解释的人掌握得好。两篇学习科学综述讲提取练习和生成式学习（自我解释、讲给别人听、画关系图）最有效。
   - 取了什么：讲 lyjw 不熟的新概念时，接到项目已有的东西上、和相邻概念对比、至多一个先想再看的问题、请 lyjw 用一句话复述再纠正。不扣答案，不为等回答停下工作；不加定期测验。
   - 状态：采用。落在 [HUMAN.md](../HUMAN.md)「7. Claude 怎么向你汇报」与项目记忆 teach-new-concepts。
+- **[Photosensitivity and Seizures](https://www.epilepsy.com/what-is-epilepsy/seizure-triggers/photosensitivity)**（Epilepsy Foundation）与 **[Nintendo Labo: VR Kit FAQ](https://www.nintendo.com/en-gb/games/oms/labo/faq_vr.html)**（Nintendo）
+  - 是什么：光敏性癫痫的闪光与高频视觉图案诱因说明，以及 VR / 第一人称画面观看相关的视觉舒适度与晕动提示参考。
+  - 取了什么：`/beatsaber` 独立实验页在访问路径后仅后台静默预载 3D 场景模块，先呈现光敏性癫痫入场提示，用户点击继续后才挂载场景并连接 `/api/beatsaber/live`；默认第三人称视角，首次切换第一人称视角前拦截点击并弹出明确晕动确认，禁止通过 URL 参数直接进入第一人称。
+  - 状态：采用。落在 `/beatsaber` 独立实验页（全英文 UI，无主页入口，详见 [telemetry-subsystems.md](./telemetry-subsystems.md#15-meta-quest-与-beat-saber-实时遥测与观战)）。

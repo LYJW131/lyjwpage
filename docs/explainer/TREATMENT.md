@@ -175,7 +175,7 @@ lyjw 拍板**全篇统一 2D**：没有透视、光线步进和 3D，每一章�
 - R2 的保险柜，旁边是 NAS（Emby）
 - iPhone（由 HealthKit 唤醒来报圆环和训练）
 - 家：屋顶掀开，里面是 HomePod（经 Home Assistant）和 n100 上的 PlayStation 容器（拿本机的 PSN 登录态问 Sony，用自己的钥匙寄到站点；两把钥匙和 PSN 登录态三样凭据分开画，见 FACTS §1）
-- 东京的小岛：一台主机上叠着三只容器（服务器、编码账号、Quest 在玩什么），各用各的钥匙
+- 东京的小岛：一台主机上叠着两只容器（服务器、编码账号），各用各的钥匙；Meta Quest 另由 Beat Saber 统一 WebSocket 遥测直连 `/api/ingest/quest`（只上报 Beat Saber）
 - 高处云端那一小块（Claude Code 自己发 OTLP），和 Mac、Cursor 账号一起汇进编码用量的汇合塔
 
 然后是**钟楼**：collector，每分钟一响，一拍当一分钟，旁边的时序图上每个任务按自己的节奏落点。钟楼之后是远处另一座小岛上「没人上报的播放」：iPhone 等别的设备上放的 Apple Music 没有上报器，采集 Worker 去拉 Apple 的最近播放（列表一变就每 15 秒拉），新歌开播几秒就排到最前；站点这边把相邻两次拉取之间的窗口按时长接成一串、求交，推出每首的开播和误差，页面上画成 Likely Playing 加虚线框里的误差，以及 Pulse 上的斜线段。

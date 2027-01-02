@@ -45,3 +45,29 @@ test("the repository core migration chain keeps every tag in Preview", () => {
   const productionTags = [...config.matchAll(/^\[\[migrations\]\]\s*\ntag = "([^"]+)"/gm)].map((match) => match[1]);
   assert.deepEqual(previewMigrations(productionTags.map((tag) => ({ tag }))).map(({ tag }) => tag), productionTags);
 });
+
+test("core production, test and combined preview configs bind, migrate and export BeatSaberRoom", () => {
+  const prod = readFileSync(new URL("../workers/core/wrangler.toml", import.meta.url), "utf8");
+  const localTest = readFileSync(new URL("../workers/core/wrangler.test.toml", import.meta.url), "utf8");
+  const prodEntry = readFileSync(new URL("../workers/core/src/index.ts", import.meta.url), "utf8");
+  const previewEntry = readFileSync(new URL("../workers/core/src/preview-entry.ts", import.meta.url), "utf8");
+
+  const prodPart = prod.split("[previews.vars]")[0];
+  const previewPart = prod.split("[previews.vars]")[1] ?? "";
+  assert.match(prodPart, /\[\[durable_objects\.bindings\]\]\s*\nname = "BEAT_SABER"\s*\nclass_name = "BeatSaberRoom"/);
+  assert.match(prodPart, /tag = "v2-beatsaber-room"\s*\nnew_sqlite_classes = \["BeatSaberRoom"\]/);
+  assert.match(previewPart, /\[\[previews\.durable_objects\.bindings\]\]\s*\nname = "BEAT_SABER"\s*\nclass_name = "BeatSaberRoom"/);
+  assert.match(localTest, /\[\[durable_objects\.bindings\]\]\s*\nname = "BEAT_SABER"\s*\nclass_name = "BeatSaberRoom"/);
+  assert.match(localTest, /new_sqlite_classes = \[[^\]]*"BeatSaberRoom"[^\]]*\]/);
+  assert.match(prodEntry, /\bBeatSaberRoom\b/);
+  assert.match(previewEntry, /\bBeatSaberRoom\b/);
+
+  const realPreview = previewMigrations([
+    ...migrations,
+    { tag: "v2-beatsaber-room", new_sqlite_classes: ["BeatSaberRoom"] },
+  ]);
+  assert.deepEqual(realPreview, [
+    { tag: "v1-transfer-from-api", new_sqlite_classes: ["LivePushRoom", "StateHub", ...PREVIEW_ONLY_CLASSES] },
+    { tag: "v2-beatsaber-room", new_sqlite_classes: ["BeatSaberRoom"] },
+  ]);
+});

@@ -15,6 +15,7 @@ import {
 } from "@shared/freshness";
 import { CRON_HEARTBEAT_EVERY_MINUTES } from "@shared/health";
 import { RESUME_STALE_MS, resumeMirror } from "@shared/emby-store";
+import { object } from "@shared/json";
 import { LAG_KEYS, readLag, writeLag, type LagKey, type LagStore } from "@shared/lag";
 import { presenceMirror } from "@shared/playstation-store";
 import { QUEST_STALE_MS, questMirror, questNow, type QuestPresence } from "@shared/quest";
@@ -34,8 +35,7 @@ function byAge(lastSeenAt: unknown, thresholdMs: number, now: number): Stamp | n
   return { lastSeenAt, thresholdMs, stale: now - lastSeenAt > thresholdMs };
 }
 
-const field = (value: unknown, name: string): unknown =>
-  value && typeof value === "object" ? (value as Record<string, unknown>)[name] : undefined;
+const field = (value: unknown, name: string): unknown => object(value)?.[name];
 
 type HubFeed = { source: string; key: string; stamp(value: unknown, now: number): Stamp | null };
 type LagFeed = { source: string; key: LagKey; thresholdMs: number };
@@ -44,10 +44,16 @@ export const HUB_FEEDS: readonly HubFeed[] = [
   {
     source: "quest",
     key: questMirror.key,
+    // 只有游戏在前台时才心跳：正常停玩（playing 为空）不再续报，不算断流；只对仍标着在玩却过期未收尾的会话报断流，后续续报或收尾回空都能恢复。
     stamp(value, now) {
       const observedAt = field(value, "observedAt");
-      if (typeof observedAt !== "number" || typeof field(value, "receivedAt") !== "number") return null;
-      return { lastSeenAt: observedAt, thresholdMs: QUEST_STALE_MS, stale: !questNow(value as QuestPresence, now).available };
+      const receivedAt = field(value, "receivedAt");
+      if (typeof observedAt !== "number" || !Number.isFinite(observedAt) || typeof receivedAt !== "number" || !Number.isFinite(receivedAt)) return null;
+      const playing = field(value, "playing");
+      const lastSeenAt = Math.min(observedAt, receivedAt);
+      if (playing === null) return { lastSeenAt, thresholdMs: QUEST_STALE_MS, stale: false };
+      if (!object(playing)) return null;
+      return { lastSeenAt, thresholdMs: QUEST_STALE_MS, stale: !questNow(value as QuestPresence, now).available };
     },
   },
   { source: "playstation", key: presenceMirror.key, stamp: (value, now) => byAge(field(value, "observedAt"), PLAYSTATION_STALE_MS, now) },

@@ -159,7 +159,7 @@ The cards below are rendered live by the site as SVG, follow the system light or
   <img src="docs/diagrams/architecture-en-light.svg" alt="Architecture: reporters post through Cloudflare Access to the ingress Worker and the collector Worker polls outside services; both write the core Worker's Durable Objects, KV and D1, with images in R2. The site Worker reads KV directly and core over Service Bindings to render lyjw.me, fronted by Alibaba ESA in mainland China; the AI Worker handles chat, MCP and visitor builds" width="100%">
 </picture>
 
-- **Collectors** run where the data is produced: the Mac, iPhone, NAS, Linux reporters, Home Assistant and Claude Code cloud telemetry. External services (Apple Music, GitHub, Cloudflare, PageSpeed) are polled by the collector Worker.
+- **Collectors** run where the data is produced: the Mac, iPhone, NAS, Linux reporters, Home Assistant, Meta Quest (Beat Saber unified WebSocket telemetry) and Claude Code cloud telemetry. External services (Apple Music, GitHub, Cloudflare, PageSpeed) are polled by the collector Worker.
 - **State hub**: the ingress Worker checks identity behind Cloudflare Access and validates each report; realtime data goes to the core Worker's Durable Objects, lag-tolerant data to KV, archives to D1 and images to R2.
 - **Frontend**: the site Worker renders the home page card by card, then WebSocket pushes and polling keep it current; visitors in mainland China go through Alibaba Cloud ESA.
 
@@ -215,8 +215,7 @@ The Mac collector [MacTelemetryHub](https://github.com/LYJW131/MacTelemetryHub) 
 
 ## Further reading
 
-- [Telemetry and realtime subsystems](./docs/telemetry-subsystems.md): how each source connects and its protocol
+- [Telemetry and realtime subsystems](./docs/telemetry-subsystems.md): how each source connects and its protocol (including Meta Quest Beat Saber unified WebSocket telemetry and the standalone `/beatsaber` experimental read-only spectator page, with no homepage entry)
 - [Worker data backend and first-screen caching](./docs/state-storage.md): storage layers, public data boundary and cache invalidation
 - [lyjwpage iOS App](./apps/ios/README.md): native client and iPhone reporter
-- [Discord Gateway reporter](./reporters/discord-reporter/README.md): live Quest game data
 - [Docs index](./docs/README.md)
