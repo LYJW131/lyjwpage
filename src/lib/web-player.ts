@@ -44,6 +44,7 @@ export type PlayerTrack = {
   url: string | null;
   hasLyrics: boolean;
   storefront: string;
+  enhancedHls?: string | null;
 };
 
 export type PlayableSource =

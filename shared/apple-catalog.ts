@@ -13,6 +13,7 @@ export type CatalogTrack = {
   url: string | null;
   hasLyrics: boolean;
   storefront: string;
+  enhancedHls: string | null;
 };
 
 const STOREFRONT_RE = /^[a-z]{2}$/;
@@ -63,6 +64,7 @@ function parseRawTrack(raw: unknown, storefront: string): CatalogTrack | null {
   if (!attrs) return null;
   const artwork = object(attrs.artwork);
   const playParams = object(attrs.playParams);
+  const extendedAssetUrls = object(attrs.extendedAssetUrls);
   const catalogId =
     typeof playParams?.catalogId === "string" && playParams.catalogId.trim()
       ? playParams.catalogId.trim()
@@ -81,6 +83,10 @@ function parseRawTrack(raw: unknown, storefront: string): CatalogTrack | null {
     url: typeof attrs.url === "string" && attrs.url.trim() ? attrs.url.trim() : null,
     hasLyrics: attrs.hasLyrics === true || attrs.hasTimeSyncedLyrics === true,
     storefront,
+    enhancedHls:
+      typeof extendedAssetUrls?.enhancedHls === "string" && extendedAssetUrls.enhancedHls.trim()
+        ? extendedAssetUrls.enhancedHls.trim()
+        : null,
   };
 }
 
@@ -100,13 +106,33 @@ type CatalogPage = {
   next?: string;
 };
 
+function withExtendedAssetUrls(path: string): string {
+  const url = new URL(path, AMP_API_ORIGIN);
+  const existing = url.searchParams.get("extend");
+  if (!existing) {
+    url.searchParams.set("extend", "extendedAssetUrls");
+  } else {
+    const parts = existing
+      .split(",")
+      .map((part) => part.trim())
+      .filter(Boolean);
+    if (!parts.includes("extendedAssetUrls")) {
+      parts.push("extendedAssetUrls");
+      url.searchParams.set("extend", parts.join(","));
+    }
+  }
+  return `${url.pathname}${url.search}`;
+}
+
 async function fetchCollectionTracksForStorefront(
   kind: "albums" | "playlists",
   id: string,
   storefront: string,
 ): Promise<CatalogTrack[]> {
   const tracks: CatalogTrack[] = [];
-  let nextPath: string | null = `/v1/catalog/${storefront}/${kind}/${encodeURIComponent(id)}/tracks`;
+  let nextPath: string | null = withExtendedAssetUrls(
+    `/v1/catalog/${storefront}/${kind}/${encodeURIComponent(id)}/tracks`,
+  );
 
   for (let page = 0; page < MAX_COLLECTION_PAGES && nextPath; page++) {
     const body: CatalogPage | null = await fetchCatalogJson<CatalogPage>(nextPath);
@@ -117,7 +143,9 @@ async function fetchCollectionTracksForStorefront(
       if (parsed) tracks.push(parsed);
     }
     const next: string | null =
-      typeof body.next === "string" && body.next.startsWith("/v1/") ? body.next : null;
+      typeof body.next === "string" && body.next.startsWith("/v1/")
+        ? withExtendedAssetUrls(body.next)
+        : null;
     nextPath = next;
   }
 
@@ -125,11 +153,11 @@ async function fetchCollectionTracksForStorefront(
 }
 
 export function catalogAlbumCacheKey(albumId: string, storefront: string): string {
-  return `catalog:album:v1:${storefront}:${albumId}`;
+  return `catalog:album:v2:${storefront}:${albumId}`;
 }
 
 export function catalogPlaylistCacheKey(playlistId: string, storefront: string): string {
-  return `catalog:playlist:v1:${storefront}:${playlistId}`;
+  return `catalog:playlist:v2:${storefront}:${playlistId}`;
 }
 
 export function catalogSongAlbumCacheKey(songId: string, storefront: string): string {
@@ -196,7 +224,7 @@ export async function resolveCatalogSongs(
   for (const sf of storefrontCandidates(primarySf)) {
     if (remaining.length === 0) break;
     const body = await fetchCatalogJson<CatalogPage>(
-      `/v1/catalog/${sf}/songs?ids=${remaining.join(",")}`,
+      `/v1/catalog/${sf}/songs?ids=${remaining.join(",")}&extend=extendedAssetUrls`,
     );
     const rows = Array.isArray(body?.data) ? body.data : [];
     for (const row of rows) {

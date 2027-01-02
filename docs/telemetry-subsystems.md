@@ -126,8 +126,8 @@
 ### 播放链路与零中转架构
 - **客户端解密直播**：网页播放器按需懒加载 `src/lib/hiro-player-engine.ts#HiroPlayerEngine`（基于 `amcore-hiro-ts`），访客无需登录 Apple 账号即可完整播放曲目与「一起听」。
 - **元数据与只读代理分离**：
-  - 专辑、歌单与曲目目录查询走采集 Worker 的 `GET /api/catalog`（`shared/apple-catalog.ts`），结果走 `APPLE_CACHE` KV 与 `AppleLookups` 缓存。
-  - 流地址解析与 FairPlay 密钥协商走采集 Worker 的只读代理 `/api/player/*`（`workers/collector/src/player-proxy.ts#proxyPlayerWrapper`），经 `HIRO_MANAGER_URL` 与 `HIRO_MANAGER_TOKEN` 转发到 `hiro-manager`，仅开放 `shared/apple-music-paths.ts#PLAYER_WRAPPER_SUBPATHS`（`/status`、`/m3u8`、`/key`、`/classic`）的 `GET` 请求，并按 `ALLOWED_ORIGINS` 校验来源（`shared/http-origins.ts#isAllowedOrigin`）、限定纯音频与 `format=aes128cbc`。
+  - 专辑、歌单与曲目目录查询走采集 Worker 的 `GET /api/catalog`（`shared/apple-catalog.ts`，请求 `extend=extendedAssetUrls` 一次带回整张专辑/歌单的 `enhancedHls` Master 清单地址），结果走 `APPLE_CACHE` KV 与 `AppleLookups` 缓存。
+  - 播放时优先直接消费目录返回的 `enhancedHls`（跳过 `/m3u8`），缺失或失败时再经采集 Worker 的只读代理 `/api/player/*`（`workers/collector/src/player-proxy.ts#proxyPlayerWrapper`）回退；FairPlay 密钥协商与回退流解析经 `HIRO_MANAGER_URL` 与 `HIRO_MANAGER_TOKEN` 转发到 `hiro-manager`，仅开放 `shared/apple-music-paths.ts#PLAYER_WRAPPER_SUBPATHS`（`/status`、`/m3u8`、`/key`、`/classic`）的 `GET` 请求，并按 `ALLOWED_ORIGINS` 校验来源（`shared/http-origins.ts#isAllowedOrigin`）、限定纯音频与 `format=aes128cbc`。
 - **浏览器直连 Apple CDN**：站点 Worker 不中转音频媒体段；播放器统一请求 AAC 256（回退 HE-AAC，见 `src/lib/hiro-player-quality.ts#STREAM_QUALITY_PRIORITY`），浏览器拿到加密播放列表与密钥后直接向 Apple CDN 拉取加密 fMP4 分段，在本地通过 `amcore-hiro-ts` 解密并喂入浏览器原生 `MediaSource` / `ManagedMediaSource`（或 Classic Blob URL 兜底）的 `<audio>` 播放，支持 Sound Check 响度归一化、跨区回退与进度条下方实时音质标注。
 
 ### 同步与防抖算法

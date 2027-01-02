@@ -238,7 +238,7 @@ export function useWebPlayerState(): WebPlayer {
       listener(positionMs, durationMs);
     }
 
-    // 播满 3 秒（或距曲尾不足 15 秒）后静默预取下一首的清单与首片，切歌与自然续播几乎零停顿。
+    // 满足 PRELOAD_AFTER_PLAY_MS 或 PRELOAD_BEFORE_END_MS 后静默预取下一首的清单与首片，切歌与自然续播几乎零停顿。
     const engine = engineRef.current;
     const idx = activeIndexRef.current;
     const nextTrack = idx >= 0 ? activeQueueRef.current[idx + 1] : undefined;

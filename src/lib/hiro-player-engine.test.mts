@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import {
+  buildResolveRequest,
   buildSegmentStarts,
   findSegmentIndex,
   isTimeBuffered,
@@ -91,4 +92,27 @@ test("requiredKeyUriForSegment 优先返回当前分片自己的密钥 URI（首
     requiredKeyUriForSegment({ keyURI: "" }, keys),
     "skd://itunes.apple.com/P000000000/s1/e1",
   );
+});
+
+test("buildResolveRequest 优先透传目录 enhancedHls，Classic 与无区回退不复用旧清单", () => {
+  const track = {
+    id: "1440893782",
+    storefront: "cn",
+    enhancedHls: "https://play.itunes.apple.com/WebObjects/MZPlay.woa/hls/1440893782/master.m3u8",
+  };
+
+  const primary = buildResolveRequest(track);
+  assert.equal(primary.enhancedHls, track.enhancedHls);
+  assert.equal(primary.storefront, "cn");
+  assert.equal(primary.quality, "high");
+  assert.deepEqual(primary.qualityPriority, ["high", "efficient"]);
+
+  const classic = buildResolveRequest(track, { classicOnly: true });
+  assert.equal(classic.enhancedHls, undefined);
+  assert.equal(classic.quality, "aac-classic");
+  assert.equal(classic.qualityPriority, undefined);
+
+  const fallback = buildResolveRequest(track, { fallbackWithoutRegion: true });
+  assert.equal(fallback.enhancedHls, undefined);
+  assert.equal(fallback.storefront, undefined);
 });

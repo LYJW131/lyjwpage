@@ -18,8 +18,8 @@ importers:
         specifier: ^0.6.2
         version: 0.6.2(react-dom@19.3.0(react@19.3.0))(react@19.3.0)
       amcore-hiro-ts:
-        specifier: git+https://github.com/SyngUp/amcore-hiro-ts.git#bf23fd8a050b6c18643ebd534a90578caad69cc2
-        version: https://codeload.github.com/SyngUp/amcore-hiro-ts/tar.gz/bf23fd8a050b6c18643ebd534a90578caad69cc2
+        specifier: git+https://github.com/SyngUp/amcore-hiro-ts.git#92222ab741a7986df8ec2d5245e718002a34bd2b
+        version: https://codeload.github.com/SyngUp/amcore-hiro-ts/tar.gz/92222ab741a7986df8ec2d5245e718002a34bd2b
       clsx:
         specifier: ^2.1.1
         version: 2.1.1
@@ -2467,8 +2467,8 @@ packages:
   ajv@6.15.0:
     resolution: {integrity: sha512-fgFx7Hfoq60ytK2c7DhnF8jIvzYgOMxfugjLOSMHjLIPgenqa7S7oaagATUq99mV6IYvN2tRmC0wnTYX6iPbMw==}
 
-  amcore-hiro-ts@https://codeload.github.com/SyngUp/amcore-hiro-ts/tar.gz/bf23fd8a050b6c18643ebd534a90578caad69cc2:
-    resolution: {tarball: https://codeload.github.com/SyngUp/amcore-hiro-ts/tar.gz/bf23fd8a050b6c18643ebd534a90578caad69cc2}
+  amcore-hiro-ts@https://codeload.github.com/SyngUp/amcore-hiro-ts/tar.gz/92222ab741a7986df8ec2d5245e718002a34bd2b:
+    resolution: {tarball: https://codeload.github.com/SyngUp/amcore-hiro-ts/tar.gz/92222ab741a7986df8ec2d5245e718002a34bd2b}
     version: 0.1.0
 
   antd-style@4.1.0:
@@ -7219,7 +7219,7 @@ snapshots:
       json-schema-traverse: 0.4.1
       uri-js: 4.4.1
 
-  amcore-hiro-ts@https://codeload.github.com/SyngUp/amcore-hiro-ts/tar.gz/bf23fd8a050b6c18643ebd534a90578caad69cc2: {}
+  amcore-hiro-ts@https://codeload.github.com/SyngUp/amcore-hiro-ts/tar.gz/92222ab741a7986df8ec2d5245e718002a34bd2b: {}
 
   antd-style@4.1.0(@types/react@19.3.0)(antd@6.6.0(react-dom@19.3.0(react@19.3.0))(react@19.3.0))(react-dom@19.3.0(react@19.3.0))(react@19.3.0):
     dependencies:

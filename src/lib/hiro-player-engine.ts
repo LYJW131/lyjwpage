@@ -7,7 +7,7 @@ import {
   type KeyIV,
 } from "amcore-hiro-ts/mp4";
 import { DirectFetchHttpClient } from "amcore-hiro-ts/net";
-import { PlaybackResolver, type ResolvedStream } from "amcore-hiro-ts/playback";
+import { PlaybackResolver, type PlaybackRequest, type ResolvedStream } from "amcore-hiro-ts/playback";
 import { computeSoundCheck, volumeToLinearGain } from "amcore-hiro-ts/player";
 import { WrapperClient } from "amcore-hiro-ts/wrapper";
 
@@ -106,6 +106,35 @@ export function requiredKeyUriForSegment(
   playlistKeys: readonly string[],
 ): string {
   return segment?.keyURI || playlistKeys[0] || PREFETCH_KEY;
+}
+
+export function buildResolveRequest(
+  track: Pick<PlayerTrack, "id" | "storefront" | "enhancedHls">,
+  opts: {
+    classicOnly?: boolean;
+    ahead?: boolean;
+    fallbackWithoutRegion?: boolean;
+    signal?: AbortSignal;
+  } = {},
+): PlaybackRequest {
+  const quality = opts.classicOnly ? "aac-classic" : STREAM_QUALITY_DEFAULT;
+  const qualityPriority = opts.classicOnly ? undefined : [...STREAM_QUALITY_PRIORITY];
+  const region = !opts.fallbackWithoutRegion && track.storefront ? track.storefront : undefined;
+  const enhancedHls =
+    !opts.classicOnly && !opts.fallbackWithoutRegion && track.enhancedHls?.trim()
+      ? track.enhancedHls.trim()
+      : undefined;
+
+  return {
+    id: track.id,
+    kind: "catalog",
+    quality,
+    qualityPriority,
+    storefront: region,
+    enhancedHls,
+    ahead: opts.ahead,
+    signal: opts.signal,
+  };
 }
 
 function isAbortError(error: unknown): boolean {
@@ -377,14 +406,14 @@ export class HiroPlayerEngine {
   private ensureStatus(signal?: AbortSignal): Promise<void> {
     if (!this.statusPromise) {
       this.statusPromise = this.wrapper
-        .status({ signal })
+        .status()
         .then(() => undefined)
         .catch((error: unknown) => {
           this.statusPromise = null;
           throw error;
         });
     }
-    return this.statusPromise;
+    return signal ? raceAbort(this.statusPromise, signal) : this.statusPromise;
   }
 
   private async fetchSingleKey(
@@ -394,6 +423,7 @@ export class HiroPlayerEngine {
     forceRefresh: boolean,
     signal?: AbortSignal,
   ): Promise<KeyIV> {
+    await this.ensureStatus(signal);
     const reqAdam = uri === PREFETCH_KEY ? "0" : adamId;
     if (forceRefresh && uri !== PREFETCH_KEY) {
       this.wrapper.invalidateKey(uri);
@@ -460,31 +490,19 @@ export class HiroPlayerEngine {
     track: PlayerTrack,
     opts: { classicOnly?: boolean; ahead?: boolean; signal?: AbortSignal } = {},
   ): Promise<ResolvedStream> {
-    await this.ensureStatus(opts.signal);
-    const quality = opts.classicOnly ? "aac-classic" : STREAM_QUALITY_DEFAULT;
-    const qualityPriority = opts.classicOnly ? undefined : [...STREAM_QUALITY_PRIORITY];
-    const region = track.storefront || undefined;
+    const primary = buildResolveRequest(track, opts);
+    if (!primary.enhancedHls) {
+      await this.ensureStatus(opts.signal);
+    }
 
     try {
-      return await this.resolver.resolve({
-        id: track.id,
-        kind: "catalog",
-        quality,
-        qualityPriority,
-        storefront: region,
-        ahead: opts.ahead,
-        signal: opts.signal,
-      });
+      return await this.resolver.resolve(primary);
     } catch (error) {
-      if (opts.signal?.aborted || !region) throw error;
-      return await this.resolver.resolve({
-        id: track.id,
-        kind: "catalog",
-        quality,
-        qualityPriority,
-        ahead: opts.ahead,
-        signal: opts.signal,
-      });
+      if (opts.signal?.aborted || !primary.storefront) throw error;
+      await this.ensureStatus(opts.signal);
+      return await this.resolver.resolve(
+        buildResolveRequest(track, { ...opts, fallbackWithoutRegion: true }),
+      );
     }
   }
 

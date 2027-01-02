@@ -111,7 +111,7 @@ cron 每分钟响一次，按登记表（`src/registry.ts`）挑出该跑的任�
 网页播放器基于 `amcore-hiro-ts` 在浏览器本地解密播放，访客无需自带 Apple Music 订阅。本 Worker 只代理轻量控制接口，音频媒体段由浏览器直接从 Apple CDN 拉取。
 
 - **白名单子路径与参数**：只接受 `GET` 请求，放行 `shared/apple-music-paths.ts#PLAYER_WRAPPER_SUBPATHS` 里的 `/status`、`/m3u8`、`/key`、`/classic` 四条子路径（`src/player-proxy.ts#buildUpstreamPath`），逐项过滤查询参数；拒绝视频流（`kind=mv`、`media=video`），`/key` 强制 `format=aes128cbc`，所有管理与写操作端点不可达。
-- **来源限制**：请求必须通过 `ALLOWED_ORIGINS` 白名单校验（`shared/http-origins.ts#isAllowedOrigin`），带 `Origin` 看它，同源 `GET` 按请求自身源校验；未通过一律回 403。响应一律 `Cache-Control: no-store`。
+- **来源限制**：请求必须通过 `ALLOWED_ORIGINS` 白名单校验（`shared/http-origins.ts#isAllowedOrigin`），带 `Origin` 看它，同源 `GET` 按请求自身源校验；未通过一律回 403。`/status` 与失败响应带 `Cache-Control: no-store`，其余成功响应允许浏览器私有短期缓存（`private, max-age=300`，不进共享边缘缓存）。
 - **上游凭据**：`HIRO_MANAGER_URL` 配在 `wrangler.toml` `[vars]`（配合 `global_fetch_strictly_public` 访问同账号自定义域），Bearer 令牌走 Secret `HIRO_MANAGER_TOKEN`。本地回环地址（`127.0.0.1` / `localhost`）允许缺省令牌以便本地直连只读 wrapper，远端地址缺令牌时回 503。
 - **歌词兜底**：当凭据 KV 中缺少 Mac 上报的 user token 时，`/api/lyrics` 会经 `src/player-proxy.ts#fetchWrapperLyrics` 向 `hiro-manager` 的 `/lyrics` 兜底取词。
 
