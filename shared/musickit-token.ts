@@ -1,12 +1,9 @@
 // 测试的 Node 导入钩子只解析别名，不能改为无扩展名的相对导入。
-import { getAllowedOrigins, type OriginEnv } from "@shared/http-origins";
 import { pastHalfLife } from "@shared/token-lifetime";
 
 export { pastHalfLife } from "@shared/token-lifetime";
 
-// 公开 developer token 不能复用含私人 music user token 的凭据路径，否则会泄露收听权限。
-
-export interface MusicKitTokenEnv extends OriginEnv {
+export interface MusicKitTokenEnv {
   APPLE_MUSIC_PRIVATE_KEY?: string;
   APPLE_MUSIC_KEY_ID?: string;
   APPLE_MUSIC_TEAM_ID?: string;
@@ -68,47 +65,10 @@ async function importSigningKey(env: MusicKitTokenEnv): Promise<CryptoKey> {
   return key;
 }
 
-// Apple 不解析 origin 通配符；预览域和 localhost 只能签自身，不能附带生产域授权。
-export function signedOrigins(origin: string | null, allowed: string[]): string[] {
-  if (allowed.length === 0) return [];
-
-  const literal = allowed.filter((pattern) => !pattern.includes("*"));
-  if (!origin) return literal;
-  return literal.includes(origin) ? literal : [origin];
-}
-
 export function resolveTtlSeconds(env: MusicKitTokenEnv): number {
   const raw = Number(env.MUSICKIT_TOKEN_TTL_SECONDS);
   if (!Number.isFinite(raw) || raw <= 0) return DEFAULT_TTL_SECONDS;
   return Math.min(Math.floor(raw), MAX_TTL_SECONDS);
-}
-
-const tokenCache = new Map<string, IssuedToken>();
-const TOKEN_CACHE_LIMIT = 32;
-
-export async function issueMusicKitToken(
-  origin: string | null,
-  env: MusicKitTokenEnv,
-  { now = Math.floor(Date.now() / 1000), cache = tokenCache }: { now?: number; cache?: Map<string, IssuedToken> } = {},
-): Promise<IssuedToken> {
-  const teamId = env.APPLE_MUSIC_TEAM_ID?.trim();
-  const keyId = env.APPLE_MUSIC_KEY_ID?.trim();
-  if (!teamId) throw new ConfigError("没有配置 APPLE_MUSIC_TEAM_ID");
-  if (!keyId) throw new ConfigError("没有配置 APPLE_MUSIC_KEY_ID");
-
-  const origins = signedOrigins(origin, getAllowedOrigins(env));
-  const cacheKey = origins.join(",");
-
-  const cached = cache.get(cacheKey);
-  if (cached && !pastHalfLife(cached, now)) return cached;
-
-  const issued = await signDeveloperToken({ teamId, keyId, origins }, env, now);
-  if (cache.size >= TOKEN_CACHE_LIMIT) {
-    const oldest = cache.keys().next().value;
-    if (oldest !== undefined) cache.delete(oldest);
-  }
-  cache.set(cacheKey, issued);
-  return issued;
 }
 
 const apiTokenCache: { current: IssuedToken | null } = { current: null };
@@ -123,13 +83,13 @@ export async function issueApiDeveloperToken(
   if (!keyId) throw new ConfigError("没有配置 APPLE_MUSIC_KEY_ID");
 
   if (cache.current && !pastHalfLife(cache.current, now)) return cache.current;
-  const issued = await signDeveloperToken({ teamId, keyId, origins: [] }, env, now);
+  const issued = await signDeveloperToken({ teamId, keyId }, env, now);
   cache.current = issued;
   return issued;
 }
 
 async function signDeveloperToken(
-  claims: { teamId: string; keyId: string; origins: string[] },
+  claims: { teamId: string; keyId: string },
   env: MusicKitTokenEnv,
   now: number,
 ): Promise<IssuedToken> {
@@ -139,8 +99,6 @@ async function signDeveloperToken(
     iss: claims.teamId,
     iat: now,
     exp: expiresAt,
-    // 空 origin 数组会被 Apple 当作全部拒绝；无限制时必须省略该声明。
-    ...(claims.origins.length > 0 ? { origin: claims.origins } : {}),
   };
 
   const signingInput = `${base64UrlEncodeJson(header)}.${base64UrlEncodeJson(payload)}`;

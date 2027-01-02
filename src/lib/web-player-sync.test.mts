@@ -9,7 +9,7 @@ import {
   shouldKeepNaturalNext,
 } from "./web-player-sync.ts";
 
-const song = (id: string, isAutoplay = false) => ({ id, isAutoplay });
+const song = (id: string) => ({ id });
 
 test("同步后续队列保留顺序和重复曲目，只过滤空 ID", () => {
   assert.deepEqual(
@@ -18,10 +18,10 @@ test("同步后续队列保留顺序和重复曲目，只过滤空 ID", () => {
   );
 });
 
-test("从当前曲开始读取队列，并排除 MusicKit 自动推荐项", () => {
+test("从当前曲开始读取后续队列 ID", () => {
   assert.deepEqual(
     queuedUpcomingSongIds(
-      [song("i.current"), song("next-1"), song("auto-1", true), song("next-2")],
+      [song("i.current"), song("next-1"), song("next-2")],
       "current",
     ),
     ["next-1", "next-2"],
@@ -101,11 +101,14 @@ test("用户控制或新来源刷新后，旧异步同步任务失效", () => {
 });
 
 test("总时长未知时不能认定旧锚点位于歌尾", () => {
-  assert.equal(shouldKeepNaturalNext({
-    queueItems: [song("host"), song("local")],
-    hostSongId: "host",
-    localSongId: "local",
-    hostPositionMs: 100_000,
-    hostDurationMs: 0,
-  }), false);
+  assert.equal(
+    shouldKeepNaturalNext({
+      queueItems: [song("host"), song("local")],
+      hostSongId: "host",
+      localSongId: "local",
+      hostPositionMs: 100_000,
+      hostDurationMs: 0,
+    }),
+    false,
+  );
 });

@@ -4,7 +4,7 @@ import { Pause, Play } from "lucide-react";
 
 import { MINI_ARTWORK_PX, PlayerArtwork } from "@/components/web-player/player-artwork";
 import { useWebPlayer } from "@/components/web-player/web-player-provider";
-import { PLAYBACK_STATE } from "@/lib/musickit";
+import { PLAYBACK_STATE } from "@/lib/web-player";
 
 export function MiniPlayer() {
   const player = useWebPlayer();

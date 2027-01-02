@@ -1,11 +1,27 @@
-import { LYRICS_PATH, MOTION_ARTWORK_PATH } from "@shared/apple-music-paths";
+import {
+  catalogTtlMs,
+  isValidNumericCatalogId,
+  isValidPlaylistCatalogId,
+  MAX_BATCH_SONGS,
+  normalizeStorefront,
+  resolveCatalogAlbumTracks,
+  resolveCatalogPlaylistTracks,
+  resolveCatalogSongAlbum,
+  resolveCatalogSongs,
+  type CatalogTrack,
+} from "@shared/apple-catalog";
+import { CATALOG_PATH, LYRICS_PATH, MOTION_ARTWORK_PATH } from "@shared/apple-music-paths";
 import { lyricsTtlMs, resolveLyrics } from "@shared/lyrics";
 import type { LyricsResult } from "@shared/lyrics-ttml";
 import { motionTtlMs, NO_MOTION, resolveMotionArtwork, type MotionResult } from "@shared/motion-artwork";
 import { parseAppleMusicUrl } from "@shared/motion-artwork-url";
+import type { ListeningItem } from "@shared/types";
 
 export type LyricsResponse = LyricsResult & { songId: string | null };
 export type MotionResponse = MotionResult & { link: string | null };
+export type CatalogResponse =
+  | { tracks: CatalogTrack[]; error?: string }
+  | { album: ListeningItem | null; error?: string };
 
 export type AppleLookup = {
   GET(request: Request): Promise<Response>;
@@ -19,7 +35,9 @@ const validSong = (song: string): boolean => /^\d{1,20}$/.test(song);
 
 const lyrics: AppleLookup = {
   async GET(request) {
+    const url = new URL(request.url);
     const requested = requestedSong(request);
+    const sf = url.searchParams.get("sf")?.trim() || undefined;
     if (!validSong(requested)) {
       return jsonResponse(
         { songId: null, lines: [], error: 'Missing or invalid "song" query parameter' },
@@ -27,7 +45,7 @@ const lyrics: AppleLookup = {
       );
     }
     try {
-      const result = await resolveLyrics(requested);
+      const result = await resolveLyrics(requested, sf);
       return jsonResponse(
         { songId: requested, ...result },
         200,
@@ -64,7 +82,66 @@ const motionArtwork: AppleLookup = {
   },
 };
 
-function jsonResponse(data: LyricsResponse | MotionResponse, status = 200, cacheTtl = 0): Response {
+const catalog: AppleLookup = {
+  async GET(request) {
+    const url = new URL(request.url);
+    const kind = url.searchParams.get("kind")?.trim() ?? "";
+    const sf = normalizeStorefront(url.searchParams.get("sf"));
+
+    try {
+      if (kind === "album") {
+        const id = url.searchParams.get("id")?.trim() ?? "";
+        if (!isValidNumericCatalogId(id)) {
+          return jsonResponse({ tracks: [], error: "Missing or invalid album id" }, 400);
+        }
+        const tracks = await resolveCatalogAlbumTracks(id, sf);
+        return jsonResponse({ tracks }, 200, Math.round(catalogTtlMs(tracks.length > 0) / 1000));
+      }
+
+      if (kind === "playlist") {
+        const id = url.searchParams.get("id")?.trim() ?? "";
+        if (!isValidPlaylistCatalogId(id)) {
+          return jsonResponse({ tracks: [], error: "Missing or invalid playlist id" }, 400);
+        }
+        const tracks = await resolveCatalogPlaylistTracks(id, sf);
+        return jsonResponse({ tracks }, 200, Math.round(catalogTtlMs(tracks.length > 0) / 1000));
+      }
+
+      if (kind === "songs") {
+        const raw = url.searchParams.get("ids")?.trim() ?? "";
+        const ids = raw
+          .split(",")
+          .map((item) => item.trim())
+          .filter(Boolean);
+        if (ids.length === 0 || ids.length > MAX_BATCH_SONGS || !ids.every(isValidNumericCatalogId)) {
+          return jsonResponse({ tracks: [], error: "Missing or invalid song ids" }, 400);
+        }
+        const tracks = await resolveCatalogSongs(ids, sf);
+        return jsonResponse({ tracks }, 200, Math.round(catalogTtlMs(tracks.length > 0) / 1000));
+      }
+
+      if (kind === "song-album") {
+        const id = url.searchParams.get("id")?.trim() ?? "";
+        if (!isValidNumericCatalogId(id)) {
+          return jsonResponse({ album: null, error: "Missing or invalid song id" }, 400);
+        }
+        const album = await resolveCatalogSongAlbum(id, sf);
+        return jsonResponse({ album }, 200, Math.round(catalogTtlMs(album !== null) / 1000));
+      }
+
+      return jsonResponse({ tracks: [], error: "Missing or invalid catalog kind" }, 400);
+    } catch (error) {
+      console.error("[catalog]", kind, error);
+      return jsonResponse(kind === "song-album" ? { album: null } : { tracks: [] }, 500);
+    }
+  },
+};
+
+function jsonResponse(
+  data: LyricsResponse | MotionResponse | CatalogResponse,
+  status = 200,
+  cacheTtl = 0,
+): Response {
   return Response.json(data, {
     status,
     headers: {
@@ -79,4 +156,5 @@ function jsonResponse(data: LyricsResponse | MotionResponse, status = 200, cache
 export const APPLE_LOOKUPS: ReadonlyMap<string, AppleLookup> = new Map([
   [LYRICS_PATH, lyrics],
   [MOTION_ARTWORK_PATH, motionArtwork],
+  [CATALOG_PATH, catalog],
 ]);

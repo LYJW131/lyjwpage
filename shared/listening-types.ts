@@ -79,7 +79,7 @@ export type NowListeningPayload = ReporterPresence & {
   // 与 ListeningPayload.items[].id 对应的专辑 / 歌单资源 ID，不是单曲。
   id: string | null;
   link: string | null;
-  // 目录里单曲本身的 ID，供「一起听」用 MusicKit 点播；匹配不到可播放的目录曲目时为 null。
+  // 目录里单曲本身的 ID，供「一起听」网页播放器点播；匹配不到可播放的目录曲目时为 null。
   songId: string | null;
   upcomingSongIds: string[];
   hasLyrics: boolean;

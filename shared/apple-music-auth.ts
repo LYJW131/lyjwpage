@@ -3,6 +3,7 @@ import type { AppleMusicCredentialsResult } from "@shared/credentials";
 export type AppleMusicAuth = {
   developerToken(): Promise<string>;
   credentials(): Promise<AppleMusicCredentialsResult>;
+  wrapperLyrics?: (songId: string, storefront?: string) => Promise<string | null>;
 };
 
 let auth: AppleMusicAuth | null = null;
@@ -22,4 +23,10 @@ export function appleDeveloperToken(): Promise<string> {
 
 export function readAppleMusicCredentials(): Promise<AppleMusicCredentialsResult> {
   return installed().credentials();
+}
+
+export function readWrapperLyrics(songId: string, storefront?: string): Promise<string | null> {
+  const fn = auth?.wrapperLyrics;
+  if (!fn) return Promise.resolve(null);
+  return fn(songId, storefront);
 }

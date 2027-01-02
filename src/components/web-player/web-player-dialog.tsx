@@ -3,21 +3,21 @@
 import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { ExternalLink, Pause, Play, SkipBack, SkipForward, X } from "lucide-react";
 
-import { SyncPlaybackButton } from "@/components/web-player/sync-playback-button";
 import { MODAL_ACTION_CLASS, Modal } from "@/components/ui/modal";
 import { PlayerCover } from "@/components/web-player/player-cover";
 import { PlayerLyrics } from "@/components/web-player/player-lyrics";
+import { SyncPlaybackButton } from "@/components/web-player/sync-playback-button";
 import type { WebPlayer } from "@/hooks/use-web-player";
-import { PLAYBACK_STATE } from "@/lib/musickit";
-import { catalogItemId } from "@shared/playing-queue";
 import { cn } from "@/lib/utils";
 import {
   computePlaylistHeight,
   formatClock,
+  isPlayableItem,
+  PLAYBACK_STATE,
   PLAYLIST_MAX_HEIGHT_PX,
-  queueOptionsFor,
   snapPlaylistScrollTop,
 } from "@/lib/web-player";
+import { catalogItemId } from "@shared/playing-queue";
 
 function DialogButton({ children, onClick, disabled }: {
   children: string;
@@ -113,8 +113,7 @@ export function WebPlayerDialog({ player }: { player: WebPlayer }) {
   const isStarting = player.status === "starting";
   const hasQueue = player.queue.length > 0;
   const isPlaying = isItemActive && player.playbackState === PLAYBACK_STATE.playing;
-  const playable = item ? queueOptionsFor(item) !== null : false;
-  const previewing = !player.authorized;
+  const playable = isPlayableItem(item);
 
   const positionMs = isItemActive ? activePositionMs : 0;
   const durationMs = isItemActive ? activeDurationMs : 0;
@@ -146,9 +145,8 @@ export function WebPlayerDialog({ player }: { player: WebPlayer }) {
       }, 2500);
 
       void player.seekTo(targetMs).finally(() => {
-        const inst = player.instance;
-        if (inst && !isDraggingRef.current) {
-          const currentMs = Math.max(0, (inst.currentPlaybackTime || 0) * 1000);
+        if (!isDraggingRef.current) {
+          const { positionMs: currentMs } = player.getTimeSnapshot();
           if (
             seekingTargetMsRef.current === targetMs &&
             Math.abs(currentMs - targetMs) <= 1500
@@ -164,17 +162,14 @@ export function WebPlayerDialog({ player }: { player: WebPlayer }) {
 
   // 进度订阅不依赖 isDragging，避免重订阅首帧覆盖刚提交的位置。
   useEffect(() => {
-    const inst = player.instance;
-    if (!inst || !player.isItemActive) {
+    if (!player.isItemActive) {
       return;
     }
 
-    const onTime = () => {
+    const onTime = (currentMs: number, durMs: number) => {
       if (isDraggingRef.current) return;
 
-      const currentMs = Math.max(0, (inst.currentPlaybackTime || 0) * 1000);
       const targetMs = seekingTargetMsRef.current;
-
       if (targetMs !== null) {
         if (Math.abs(currentMs - targetMs) > 1500) {
           return;
@@ -183,21 +178,17 @@ export function WebPlayerDialog({ player }: { player: WebPlayer }) {
       }
 
       setActivePositionMs(currentMs);
-
-      const dur = (inst.currentPlaybackDuration || 0) * 1000;
-      if (dur > 0) {
-        setActiveDurationMs(dur);
-      } else if (player.nowPlaying?.attributes?.durationInMillis) {
-        setActiveDurationMs(player.nowPlaying.attributes.durationInMillis);
+      if (durMs > 0) {
+        setActiveDurationMs(durMs);
+      } else if (player.nowPlaying?.durationMs) {
+        setActiveDurationMs(player.nowPlaying.durationMs);
       }
     };
 
-    onTime();
-    inst.addEventListener("playbackTimeDidChange", onTime);
-    return () => {
-      inst.removeEventListener("playbackTimeDidChange", onTime);
-    };
-  }, [player.instance, player.isItemActive, player.nowPlaying]);
+    const initial = player.getTimeSnapshot();
+    onTime(initial.positionMs, initial.durationMs);
+    return player.subscribeTime(onTime);
+  }, [player]);
 
   return (
     <Modal titleId={titleId} onClose={player.closeDialog} className="max-w-md">
@@ -226,7 +217,7 @@ export function WebPlayerDialog({ player }: { player: WebPlayer }) {
             <div className="truncate font-medium">{item?.title}</div>
             <div className="truncate text-sm text-muted-foreground">{item?.artist}</div>
             <div className="min-h-5 truncate text-sm text-foreground">
-              {(isItemActive ? player.nowPlaying?.attributes?.name : null) ?? (
+              {(isItemActive ? player.nowPlaying?.name : null) ?? (
                 <span className="invisible select-none" aria-hidden>
                   &nbsp;
                 </span>
@@ -235,15 +226,12 @@ export function WebPlayerDialog({ player }: { player: WebPlayer }) {
           </div>
         </div>
 
-        {!previewing ? (
-          <PlayerLyrics
-            instance={player.instance}
-            nowPlaying={player.nowPlaying}
-            active={isItemActive}
-            seekEvent={seekEvent}
-            previewing={previewing}
-          />
-        ) : null}
+        <PlayerLyrics
+          player={player}
+          nowPlaying={player.nowPlaying}
+          active={isItemActive}
+          seekEvent={seekEvent}
+        />
 
         {!playable ? (
           <p className="mt-3 text-sm leading-relaxed text-muted-foreground">
@@ -251,12 +239,6 @@ export function WebPlayerDialog({ player }: { player: WebPlayer }) {
           </p>
         ) : (
           <>
-            {!player.authorized ? (
-              <p className="mt-3 text-sm leading-relaxed text-muted-foreground">
-                Without signing in, each track plays a 30-second preview. Sign in with an active Apple Music subscription for full playback; the site never relays audio or stores credentials.
-              </p>
-            ) : null}
-
             <div className="mt-3">
               <div
                 className={cn(
@@ -267,7 +249,7 @@ export function WebPlayerDialog({ player }: { player: WebPlayer }) {
                 <div className="relative h-1 w-full overflow-hidden rounded-full bg-muted transition-[height] duration-150 group-hover:h-1.5">
                   <div
                     className={cn(
-                      "h-full rounded-full transition-all",
+                      "h-full rounded-full transition-[width,background-color]",
                       isPlaying ? "bg-live" : "bg-muted-foreground",
                     )}
                     style={{ width: `${percent}%` }}
@@ -276,7 +258,7 @@ export function WebPlayerDialog({ player }: { player: WebPlayer }) {
 
                 <div
                   className={cn(
-                    "pointer-events-none absolute size-2.5 -translate-x-1/2 rounded-full bg-foreground shadow-sm ring-2 ring-surface transition-all duration-150",
+                    "pointer-events-none absolute size-2.5 -translate-x-1/2 rounded-full bg-foreground shadow-sm ring-2 ring-surface transition-[opacity,transform] duration-150",
                     isDragging
                       ? "scale-125 opacity-100"
                       : "opacity-80 sm:opacity-0 sm:group-hover:opacity-100 sm:group-hover:scale-110",
@@ -320,12 +302,15 @@ export function WebPlayerDialog({ player }: { player: WebPlayer }) {
                 />
               </div>
 
-              <div className="label-mono mt-1 flex justify-between text-muted-foreground tabular-nums">
+              <div className="label-mono mt-1 grid grid-cols-[auto_1fr_auto] items-center gap-2 text-muted-foreground tabular-nums">
                 <span>{formatClock(positionMs)}</span>
-                <span>
-                  {previewing ? "Preview · " : null}
-                  {formatClock(durationMs)}
+                <span
+                  title={isItemActive ? player.audioQuality?.detail : undefined}
+                  className="min-w-0 truncate text-center text-muted-foreground"
+                >
+                  {isItemActive && player.audioQuality ? player.audioQuality.label : ""}
                 </span>
+                <span>{formatClock(durationMs)}</span>
               </div>
             </div>
 
@@ -396,7 +381,7 @@ export function WebPlayerDialog({ player }: { player: WebPlayer }) {
                         catalogItemId(song.id) === catalogItemId(player.nowPlaying?.id);
                       return (
                         <button
-                          key={`${song.id ?? "song"}:${index}`}
+                          key={`${song.id}:${index}`}
                           type="button"
                           onClick={() => player.playAt(index)}
                           className="flex h-8 w-full items-center gap-2 px-1 py-1.5 text-left text-sm transition-colors hover:bg-surface-hover"
@@ -410,10 +395,10 @@ export function WebPlayerDialog({ player }: { player: WebPlayer }) {
                               isCurrent && "font-medium text-live-ink",
                             )}
                           >
-                            {song.attributes?.name ?? "Unknown track"}
+                            {song.name || "Unknown track"}
                           </span>
                           <span className="label-mono shrink-0 text-muted-foreground">
-                            {formatClock(song.attributes?.durationInMillis ?? 0)}
+                            {formatClock(song.durationMs)}
                           </span>
                         </button>
                       );
@@ -444,15 +429,6 @@ export function WebPlayerDialog({ player }: { player: WebPlayer }) {
           </DialogButton>
         )}
 
-        {playable && !player.authorized ? (
-          <>
-            <div className="w-px self-stretch bg-line" aria-hidden />
-            <DialogButton disabled={isStarting} onClick={player.signIn}>
-              {isStarting ? "Connecting..." : "Sign in"}
-            </DialogButton>
-          </>
-        ) : null}
-
         {item?.link ? (
           <>
             {playable ? <div className="w-px self-stretch bg-line" aria-hidden /> : null}
@@ -465,20 +441,6 @@ export function WebPlayerDialog({ player }: { player: WebPlayer }) {
               <span>Apple Music</span>
               <ExternalLink className="size-3 shrink-0" aria-hidden />
             </a>
-          </>
-        ) : null}
-
-        {player.authorized ? (
-          <>
-            <div className="w-px self-stretch bg-line" aria-hidden />
-            <DialogButton
-              onClick={() => {
-                player.logout();
-                player.closeDialog();
-              }}
-            >
-              Sign out
-            </DialogButton>
           </>
         ) : null}
       </div>

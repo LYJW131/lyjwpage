@@ -1,22 +1,8 @@
 "use client";
 
-import {
-  useCallback,
-  useEffect,
-  useMemo,
-  useRef,
-  useState,
-  useSyncExternalStore,
-} from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
-import {
-  applyRepeatMode,
-  getMusicKit,
-  MUSICKIT_TOKEN_ENDPOINT,
-  PLAYBACK_STATE,
-  type MediaItem,
-  type MusicKitInstance,
-} from "@/lib/musickit";
+import type { HiroPlayerEngine } from "@/lib/hiro-player-engine";
 import {
   followTargetMs,
   isHostSeek,
@@ -24,34 +10,28 @@ import {
   playbackLagMs,
   shouldSeekAfterTrackChange,
 } from "@/lib/listen-along";
-import { catalogItemId } from "@shared/playing-queue";
+import { trackPositionMs } from "@/lib/track-position";
+import {
+  fetchCatalogSongs,
+  fetchCatalogTracks,
+  getCachedPlaylist,
+  isPlayableItem,
+  PLAYBACK_STATE,
+  PLAYER_WRAPPER_ENDPOINT,
+  setCachedPlaylist,
+  type AudioQualityInfo,
+  type PlayerTrack,
+} from "@/lib/web-player";
 import {
   isSyncEpochCurrent,
   normalizeSyncUpcomingSongIds,
   planSyncUpcomingQueue,
   shouldKeepNaturalNext,
 } from "@/lib/web-player-sync";
-import { describe, isPlayInterrupted, mkSafe, isPlaybackActive, localPositionMs, localSongId, waitUntilPlaying, playSafe, changeToSong, syncUpcomingQueue } from "@/lib/musickit-playback";
-import { trackPositionMs } from "@/lib/track-position";
+import { catalogItemId, mediaItemIndex } from "@shared/playing-queue";
 import type { ListeningItem, LocalNowPlaying } from "@shared/types";
-import {
-  fetchCatalogTracks,
-  filterUserQueueItems,
-  getCachedPlaylist,
-  getMusicAuthServerSnapshot,
-  getMusicAuthSnapshot,
-  queueOptionsFor,
-  setCachedPlaylist,
-  setMusicAuthSnapshot,
-  subscribeMusicAuth,
-} from "@/lib/web-player";
 
-export type WebPlayerStatus =
-  | "unavailable"
-  | "idle"
-  | "starting"
-  | "ready"
-  | "error";
+export type WebPlayerStatus = "unavailable" | "idle" | "starting" | "ready" | "error";
 
 export type SyncSource = {
   track: LocalNowPlaying | null;
@@ -59,23 +39,23 @@ export type SyncSource = {
   upcomingSongIds?: string[];
 };
 
+export type TimeListener = (positionMs: number, durationMs: number) => void;
+
 export type WebPlayer = {
   status: WebPlayerStatus;
-  authorized: boolean;
   error: string | null;
   item: ListeningItem | null;
   activeItem: ListeningItem | null;
   isItemActive: boolean;
   open: boolean;
   playbackState: number;
-  nowPlaying: MediaItem | null;
-  queue: MediaItem[];
+  nowPlaying: PlayerTrack | null;
+  audioQuality: AudioQualityInfo | null;
+  queue: PlayerTrack[];
   active: boolean;
-  instance: MusicKitInstance | null;
   openWith: (item: ListeningItem) => void;
   openDialog: () => void;
   closeDialog: () => void;
-  signIn: () => void;
   play: () => void;
   pause: () => void;
   toggle: () => void;
@@ -84,7 +64,8 @@ export type WebPlayer = {
   seekTo: (ms: number) => Promise<void>;
   playAt: (index: number) => void;
   stop: () => void;
-  logout: () => void;
+  subscribeTime: (listener: TimeListener) => () => void;
+  getTimeSnapshot: () => { positionMs: number; durationMs: number };
   setSyncSource: (source: SyncSource) => void;
   toggleSync: () => void;
   startSync: () => void;
@@ -93,19 +74,36 @@ export type WebPlayer = {
   syncWaiting: boolean;
 };
 
+const PRELOAD_BEFORE_END_MS = 15_000;
+const PREVIOUS_RESTART_THRESHOLD_MS = 3_000;
+
+function describe(error: unknown): string {
+  if (error instanceof Error) return error.message;
+  return typeof error === "string" ? error : "Unknown error";
+}
+
+function isPlaybackActiveState(state: number): boolean {
+  return (
+    state === PLAYBACK_STATE.playing ||
+    state === PLAYBACK_STATE.loading ||
+    state === PLAYBACK_STATE.waiting ||
+    state === PLAYBACK_STATE.seeking
+  );
+}
+
 function syncItemForSource(source: SyncSource, previous?: ListeningItem | null): ListeningItem {
   const track = source.track;
   const songId = source.songId;
   const previousTrack = previous?.id === "listen-along" ? previous : null;
   return {
     id: "listen-along",
-    title: track?.title || previousTrack?.title || "Listen Along",
+    title: track?.album || track?.title || previousTrack?.title || "Listen Along",
     artist: track?.artist || previousTrack?.artist || "",
     artwork: track?.artworkUrl ?? previousTrack?.artwork ?? null,
     link:
       songId != null
         ? `https://music.apple.com/song/${encodeURIComponent(songId)}`
-        : previousTrack?.link ?? null,
+        : (previousTrack?.link ?? null),
     palette: previousTrack?.palette ?? [],
     durationMs: track?.durationMs || previousTrack?.durationMs || null,
   };
@@ -123,26 +121,34 @@ function sameSyncItem(a: ListeningItem | null, b: ListeningItem): boolean {
   );
 }
 
-const setAuthorized = setMusicAuthSnapshot;
+function fallbackTrackForSync(songId: string, source: SyncSource): PlayerTrack {
+  const isCurrent = source.songId === songId;
+  return {
+    id: songId,
+    name: isCurrent && source.track?.title ? source.track.title : `Track ${songId}`,
+    artistName: isCurrent && source.track?.artist ? source.track.artist : "",
+    albumName: isCurrent && source.track?.album ? source.track.album : "",
+    durationMs: isCurrent && source.track?.durationMs ? source.track.durationMs : 0,
+    artworkUrl: isCurrent ? (source.track?.artworkUrl ?? null) : null,
+    url: `https://music.apple.com/song/${encodeURIComponent(songId)}`,
+    hasLyrics: true,
+    storefront: "cn",
+  };
+}
 
 export function useWebPlayerState(): WebPlayer {
   const [status, setStatus] = useState<WebPlayerStatus>(
-    MUSICKIT_TOKEN_ENDPOINT ? "idle" : "unavailable",
-  );
-  const authorized = useSyncExternalStore(
-    subscribeMusicAuth,
-    getMusicAuthSnapshot,
-    getMusicAuthServerSnapshot,
+    PLAYER_WRAPPER_ENDPOINT ? "idle" : "unavailable",
   );
   const [error, setError] = useState<string | null>(null);
   const [item, setItem] = useState<ListeningItem | null>(null);
   const [activeItem, setActiveItem] = useState<ListeningItem | null>(null);
   const [open, setOpen] = useState(false);
   const [playbackState, setPlaybackState] = useState<number>(PLAYBACK_STATE.none);
-  const [nowPlaying, setNowPlaying] = useState<MediaItem | null>(null);
-  const [queue, setQueue] = useState<MediaItem[]>([]);
+  const [nowPlaying, setNowPlaying] = useState<PlayerTrack | null>(null);
+  const [audioQuality, setAudioQuality] = useState<AudioQualityInfo | null>(null);
+  const [queue, setQueue] = useState<PlayerTrack[]>([]);
   const [active, setActive] = useState(false);
-  const [instance, setInstance] = useState<MusicKitInstance | null>(null);
   const [syncSource, setSyncSourceState] = useState<SyncSource>({
     track: null,
     songId: null,
@@ -150,12 +156,22 @@ export function useWebPlayerState(): WebPlayer {
   });
   const [syncing, setSyncing] = useState(false);
 
-  const instanceRef = useRef<MusicKitInstance | null>(null);
+  const engineRef = useRef<HiroPlayerEngine | null>(null);
+  const enginePromiseRef = useRef<Promise<HiroPlayerEngine> | null>(null);
   const itemRef = useRef<ListeningItem | null>(null);
   const activeItemRef = useRef<ListeningItem | null>(null);
   const activeRef = useRef(false);
   const openRef = useRef(false);
-  const loadedIdRef = useRef<string | null>(null);
+  const activeQueueRef = useRef<PlayerTrack[]>([]);
+  const activeIndexRef = useRef(-1);
+  const preloadedForRef = useRef<string | null>(null);
+  const trackMetaCacheRef = useRef<Map<string, PlayerTrack>>(new Map());
+  const timeListenersRef = useRef<Set<TimeListener>>(new Set());
+  const timeSnapshotRef = useRef<{ positionMs: number; durationMs: number }>({
+    positionMs: 0,
+    durationMs: 0,
+  });
+
   const syncingRef = useRef(false);
   const syncSourceRef = useRef<SyncSource>(syncSource);
   const syncRevisionRef = useRef(0);
@@ -166,6 +182,22 @@ export function useWebPlayerState(): WebPlayer {
   const syncAlignedSongIdRef = useRef<string | null>(null);
   const syncLagMsRef = useRef(0);
   const syncPendingHostStopRef = useRef<number | null>(null);
+
+  const actionRefs = useRef<{
+    onEnded: () => void;
+    onPlay: () => void;
+    onPause: () => void;
+    onNext: () => void;
+    onPrevious: () => void;
+    onSeek: (ms: number) => void;
+  }>({
+    onEnded: () => {},
+    onPlay: () => {},
+    onPause: () => {},
+    onNext: () => {},
+    onPrevious: () => {},
+    onSeek: () => {},
+  });
 
   useEffect(() => {
     itemRef.current = item;
@@ -183,17 +215,13 @@ export function useWebPlayerState(): WebPlayer {
     openRef.current = open;
   }, [open]);
 
-  const isItemActive = Boolean(
-    active && item && activeItem && item.id === activeItem.id,
-  );
+  const isItemActive = Boolean(active && item && activeItem && item.id === activeItem.id);
 
   const opChain = useRef(Promise.resolve());
   const runExclusive = useCallback((fn: () => Promise<void>) => {
     const next = opChain.current.then(fn, fn).catch((caught: unknown) => {
-      if (!isPlayInterrupted(caught)) {
-        setError(describe(caught));
-        setStatus("error");
-      }
+      setError(describe(caught));
+      setStatus("error");
     });
     opChain.current = next.then(
       () => undefined,
@@ -202,7 +230,80 @@ export function useWebPlayerState(): WebPlayer {
     return next;
   }, []);
 
-  // revision 与 generation 都须匹配，避免旧 await 完成后重新夺回用户控制权。
+  const notifyTime = useCallback((positionMs: number, durationMs: number) => {
+    timeSnapshotRef.current = { positionMs, durationMs };
+    for (const listener of timeListenersRef.current) {
+      listener(positionMs, durationMs);
+    }
+
+    // 距曲尾不足 15 秒时静默预取队列下一首，减少切歌停顿。
+    const engine = engineRef.current;
+    const idx = activeIndexRef.current;
+    const nextTrack = idx >= 0 ? activeQueueRef.current[idx + 1] : undefined;
+    if (
+      engine &&
+      nextTrack &&
+      durationMs > 0 &&
+      durationMs - positionMs <= PRELOAD_BEFORE_END_MS &&
+      preloadedForRef.current !== nextTrack.id
+    ) {
+      preloadedForRef.current = nextTrack.id;
+      void engine.preload(nextTrack);
+    }
+  }, []);
+
+  const subscribeTime = useCallback((listener: TimeListener) => {
+    timeListenersRef.current.add(listener);
+    return () => {
+      timeListenersRef.current.delete(listener);
+    };
+  }, []);
+
+  const getTimeSnapshot = useCallback(() => timeSnapshotRef.current, []);
+
+  // 引擎含解密与流媒体逻辑，仅在首次打开或播放时懒加载，保持首页零首屏负担。
+  const ensureEngine = useCallback((): Promise<HiroPlayerEngine> => {
+    if (engineRef.current) return Promise.resolve(engineRef.current);
+    if (enginePromiseRef.current) return enginePromiseRef.current;
+
+    enginePromiseRef.current = import("@/lib/hiro-player-engine")
+      .then(({ HiroPlayerEngine: Engine }) => {
+        const engine = new Engine({
+          onStateChange: (state) => {
+            setPlaybackState(state);
+          },
+          onTimeUpdate: (posMs, durMs) => {
+            notifyTime(posMs, durMs);
+          },
+          onQualityChange: (quality) => {
+            setAudioQuality(quality);
+          },
+          onEnded: () => {
+            actionRefs.current.onEnded();
+          },
+          onError: (err) => {
+            setError(describe(err));
+            setStatus("error");
+          },
+          onMediaAction: (action, seekMs) => {
+            if (action === "play") actionRefs.current.onPlay();
+            else if (action === "pause") actionRefs.current.onPause();
+            else if (action === "next") actionRefs.current.onNext();
+            else if (action === "previous") actionRefs.current.onPrevious();
+            else if (action === "seek" && typeof seekMs === "number") actionRefs.current.onSeek(seekMs);
+          },
+        });
+        engineRef.current = engine;
+        return engine;
+      })
+      .catch((caught: unknown) => {
+        enginePromiseRef.current = null;
+        throw caught;
+      });
+
+    return enginePromiseRef.current;
+  }, [notifyTime]);
+
   const syncIsCurrent = useCallback((generation: number, revision: number) => {
     return isSyncEpochCurrent(
       { generation: syncGenerationRef.current, revision: syncRevisionRef.current },
@@ -216,7 +317,6 @@ export function useWebPlayerState(): WebPlayer {
       window.clearTimeout(syncPendingHostStopRef.current);
       syncPendingHostStopRef.current = null;
     }
-
   }, []);
 
   const resetSyncSession = useCallback(() => {
@@ -233,21 +333,19 @@ export function useWebPlayerState(): WebPlayer {
       syncingRef.current = false;
       setSyncing(false);
       if (reset) resetSyncSession();
-      const inst = instanceRef.current;
-      if (inst) {
-        if (inst.volume === 0) inst.volume = 1;
-        applyRepeatMode(inst, false);
-        inst.autoplayEnabled = false;
-        setPlaybackState(inst.playbackState);
+      const engine = engineRef.current;
+      if (engine) {
+        engine.setRepeatOne(false);
+        setPlaybackState(engine.state);
         setStatus(
-          activeRef.current || inst.nowPlayingItem
+          activeRef.current || engine.currentTrackId
             ? "ready"
-            : MUSICKIT_TOKEN_ENDPOINT
+            : PLAYER_WRAPPER_ENDPOINT
               ? "idle"
               : "unavailable",
         );
       } else {
-        setStatus(MUSICKIT_TOKEN_ENDPOINT ? "idle" : "unavailable");
+        setStatus(PLAYER_WRAPPER_ENDPOINT ? "idle" : "unavailable");
       }
     },
     [resetSyncSession],
@@ -287,73 +385,63 @@ export function useWebPlayerState(): WebPlayer {
     [updateSyncItem],
   );
 
-  // getMusicKit 可能重新 configure 并打断播放，活动实例必须直接复用。
-  const getOrReuseMusicKit = useCallback(async (): Promise<MusicKitInstance> => {
-    const existing = instanceRef.current;
-    if (existing && isPlaybackActive(existing)) {
-      setAuthorized(existing.isAuthorized);
-      return existing;
+  const resolveTracksForItem = useCallback(async (targetItem: ListeningItem): Promise<PlayerTrack[]> => {
+    const cached = getCachedPlaylist(targetItem.id);
+    if (cached && cached.length > 0) return cached;
+    const tracks = await fetchCatalogTracks(targetItem);
+    if (tracks.length > 0) {
+      setCachedPlaylist(targetItem.id, tracks);
+      for (const track of tracks) trackMetaCacheRef.current.set(track.id, track);
     }
-    const inst = await getMusicKit();
-    instanceRef.current = inst;
-    setInstance(inst);
-    /* 持久授权恢复不会触发 authorizationStatusDidChange，配置后须读取初始值。 */
-    setAuthorized(inst.isAuthorized);
-    return inst;
+    return tracks;
   }, []);
 
-  useEffect(() => {
-    if (!open) return;
-    void getOrReuseMusicKit().catch(() => {});
-  }, [open, getOrReuseMusicKit]);
-
-  // 已在排他链内，不可再次排队，否则会等待自身而死锁。
-  const prepare = useCallback(async (inst: MusicKitInstance, targetItem: ListeningItem) => {
-    const options = queueOptionsFor(targetItem);
-    if (!options) {
-      setStatus("idle");
-      return;
-    }
-    setStatus("starting");
-    setError(null);
-    try {
-      inst.volume = 1;
-      applyRepeatMode(inst, false);
-      const saved = targetItem.id === "listen-along" ? getCachedPlaylist(targetItem.id) : null;
-      const first = catalogItemId(saved?.[0]?.id);
-      await mkSafe(() => inst.setQueue(first ? { song: first } : options));
-      if (first) {
-        for (const entry of saved!.slice(1)) {
-          const id = catalogItemId(entry.id);
-          if (id) await mkSafe(() => inst.playLater({ song: id }));
+  const resolveTracksByIds = useCallback(
+    async (songIds: readonly string[], source: SyncSource): Promise<PlayerTrack[]> => {
+      const cache = trackMetaCacheRef.current;
+      const missing = Array.from(new Set(songIds.filter((id) => !cache.has(id))));
+      if (missing.length > 0) {
+        try {
+          const fetched = await fetchCatalogSongs(missing);
+          for (const track of fetched) cache.set(track.id, track);
+        } catch {
+          // 目录查询失败不阻断一起听，回退到广播元数据占位。
         }
       }
-      // setQueue 重建 PlaybackController 时可能启动 Autoplay，装完必须显式关闭。
-      inst.autoplayEnabled = false;
+      return songIds.map((id) => cache.get(id) ?? fallbackTrackForSync(id, source));
+    },
+    [],
+  );
 
-      const existingCached = getCachedPlaylist(targetItem.id);
-      const items =
-        existingCached && existingCached.length > 0
-          ? existingCached
-          : filterUserQueueItems(inst);
+  const startTrackAt = useCallback(
+    async (
+      engine: HiroPlayerEngine,
+      targetItem: ListeningItem,
+      tracks: PlayerTrack[],
+      index: number,
+      opts: { autoPlay?: boolean; startTimeSec?: number } = {},
+    ) => {
+      const clamped = Math.max(0, Math.min(tracks.length - 1, index));
+      const track = tracks[clamped];
+      if (!track) return;
 
-      if (items.length > 0) {
-        setCachedPlaylist(targetItem.id, items);
-      }
-      loadedIdRef.current = targetItem.id;
+      activeQueueRef.current = tracks;
+      activeIndexRef.current = clamped;
+      preloadedForRef.current = null;
+      setActiveItem(targetItem);
+      activeItemRef.current = targetItem;
+      setActive(true);
+      activeRef.current = true;
+      setNowPlaying(track);
       if (itemRef.current?.id === targetItem.id) {
-        setQueue(items);
-        setNowPlaying(inst.nowPlayingItem ?? items[0] ?? null);
-        setStatus("ready");
+        setQueue(tracks);
       }
-    } catch (err) {
-      if (itemRef.current?.id === targetItem.id) {
-        loadedIdRef.current = null;
-        setError(describe(err));
-        setStatus("error");
-      }
-    }
-  }, []);
+
+      await engine.load(track, opts);
+      setStatus("ready");
+    },
+    [],
+  );
 
   const stop = useCallback(() => {
     cancelSyncFollow();
@@ -361,15 +449,19 @@ export function useWebPlayerState(): WebPlayer {
     activeRef.current = false;
     setActiveItem(null);
     activeItemRef.current = null;
-    loadedIdRef.current = null;
+    activeQueueRef.current = [];
+    activeIndexRef.current = -1;
+    preloadedForRef.current = null;
     setPlaybackState(PLAYBACK_STATE.none);
     setNowPlaying(null);
-    const inst = instanceRef.current;
-    if (!inst) return;
+    setAudioQuality(null);
+    notifyTime(0, 0);
+    const engine = engineRef.current;
+    if (!engine) return;
     void runExclusive(async () => {
-      await inst.stop().catch(() => {});
+      engine.stop();
     });
-  }, [cancelSyncFollow, runExclusive]);
+  }, [cancelSyncFollow, notifyTime, runExclusive]);
 
   const openWith = useCallback(
     (targetItem: ListeningItem) => {
@@ -378,85 +470,38 @@ export function useWebPlayerState(): WebPlayer {
       setOpen(true);
       openRef.current = true;
       setError(null);
-      void getOrReuseMusicKit().catch(() => {});
+      if (PLAYER_WRAPPER_ENDPOINT) {
+        void ensureEngine().catch(() => {});
+      }
 
-      const isCurrentActive =
-        activeRef.current && activeItemRef.current?.id === targetItem.id;
+      const isCurrentActive = activeRef.current && activeItemRef.current?.id === targetItem.id;
       const cached = getCachedPlaylist(targetItem.id);
-      const isLoaded = loadedIdRef.current === targetItem.id;
-      const playable = queueOptionsFor(targetItem) !== null;
+      const playable = isPlayableItem(targetItem);
 
       if (cached && cached.length > 0) {
         setQueue(cached);
         setNowPlaying(
-          isCurrentActive
-            ? (instanceRef.current?.nowPlayingItem ?? cached[0] ?? null)
-            : null,
+          isCurrentActive ? (activeQueueRef.current[activeIndexRef.current] ?? cached[0] ?? null) : null,
         );
         setStatus("ready");
-      } else if (isLoaded && instanceRef.current?.queue) {
-        const items = filterUserQueueItems(instanceRef.current);
-        if (items.length > 0) {
-          setCachedPlaylist(targetItem.id, items);
-          setQueue(items);
-          setNowPlaying(
-            isCurrentActive
-              ? (instanceRef.current.nowPlayingItem ?? items[0] ?? null)
-              : null,
-          );
-          setStatus("ready");
-        } else {
-          setQueue([]);
-          setNowPlaying(null);
-          setStatus(playable ? "starting" : "idle");
-        }
-      } else {
-        setQueue([]);
-        setNowPlaying(null);
-        setStatus(playable ? "starting" : "idle");
+        return;
       }
 
+      setQueue([]);
+      setNowPlaying(null);
+      setStatus(playable ? "starting" : "idle");
       if (!playable) return;
-
-      if (cached && cached.length > 0) return;
-      if (isLoaded && instanceRef.current?.queue?.items?.length) return;
 
       void (async () => {
         try {
-          const tracks = await fetchCatalogTracks(targetItem, instanceRef.current);
-          if (tracks.length > 0) {
-            setCachedPlaylist(targetItem.id, tracks);
-            if (itemRef.current?.id === targetItem.id) {
-              setQueue(tracks);
-              const activeNow =
-                activeRef.current && activeItemRef.current?.id === targetItem.id;
-              setNowPlaying(
-                activeNow
-                  ? (instanceRef.current?.nowPlayingItem ?? tracks[0] ?? null)
-                  : null,
-              );
-              setStatus("ready");
-            }
-          } else {
-            if (!activeRef.current) {
-              void runExclusive(async () => {
-                if (itemRef.current?.id !== targetItem.id) return;
-                let inst: MusicKitInstance;
-                try {
-                  inst = await getOrReuseMusicKit();
-                } catch (err) {
-                  setError(describe(err));
-                  setStatus("error");
-                  return;
-                }
-                if (itemRef.current?.id === targetItem.id) {
-                  await prepare(inst, targetItem);
-                }
-              });
-            } else if (itemRef.current?.id === targetItem.id) {
-              setStatus("ready");
-            }
-          }
+          const tracks = await resolveTracksForItem(targetItem);
+          if (itemRef.current?.id !== targetItem.id) return;
+          setQueue(tracks);
+          const activeNow = activeRef.current && activeItemRef.current?.id === targetItem.id;
+          setNowPlaying(
+            activeNow ? (activeQueueRef.current[activeIndexRef.current] ?? tracks[0] ?? null) : null,
+          );
+          setStatus("ready");
         } catch (err) {
           if (itemRef.current?.id === targetItem.id) {
             setError(describe(err));
@@ -465,25 +510,164 @@ export function useWebPlayerState(): WebPlayer {
         }
       })();
     },
-    [getOrReuseMusicKit, prepare, runExclusive],
+    [ensureEngine, resolveTracksForItem],
   );
 
   const openDialog = useCallback(() => {
     setOpen(true);
     openRef.current = true;
-    void getOrReuseMusicKit().catch(() => {});
-  }, [getOrReuseMusicKit]);
+    if (PLAYER_WRAPPER_ENDPOINT) {
+      void ensureEngine().catch(() => {});
+    }
+  }, [ensureEngine]);
+
   const closeDialog = useCallback(() => {
     setOpen(false);
     openRef.current = false;
   }, []);
 
-  const markActive = useCallback((inst: MusicKitInstance) => {
-    setPlaybackState(inst.playbackState);
-    setNowPlaying(inst.nowPlayingItem ?? null);
-    setActive(true);
-    activeRef.current = true;
-  }, []);
+  const play = useCallback(() => {
+    cancelSyncFollow();
+    void runExclusive(async () => {
+      const currentItem =
+        !openRef.current && activeItemRef.current ? activeItemRef.current : itemRef.current;
+      if (!currentItem) return;
+
+      setStatus("starting");
+      setError(null);
+      const engine = await ensureEngine();
+      engine.setRepeatOne(false);
+
+      if (
+        activeRef.current &&
+        activeItemRef.current?.id === currentItem.id &&
+        engine.currentTrackId &&
+        activeIndexRef.current >= 0
+      ) {
+        await engine.play();
+        setStatus("ready");
+        return;
+      }
+
+      const tracks = await resolveTracksForItem(currentItem);
+      if (tracks.length === 0) {
+        throw new Error("No playable tracks found");
+      }
+      await startTrackAt(engine, currentItem, tracks, 0, { autoPlay: true });
+    });
+  }, [cancelSyncFollow, ensureEngine, resolveTracksForItem, runExclusive, startTrackAt]);
+
+  const pause = useCallback(() => {
+    cancelSyncFollow();
+    void runExclusive(async () => {
+      engineRef.current?.pause();
+    });
+  }, [cancelSyncFollow, runExclusive]);
+
+  const toggle = useCallback(() => {
+    const engine = engineRef.current;
+    if (engine && activeRef.current && engine.state === PLAYBACK_STATE.playing) {
+      if (openRef.current && itemRef.current?.id !== activeItemRef.current?.id) {
+        play();
+        return;
+      }
+      pause();
+      return;
+    }
+    play();
+  }, [pause, play]);
+
+  const next = useCallback(() => {
+    cancelSyncFollow();
+    void runExclusive(async () => {
+      const engine = engineRef.current;
+      const targetItem = activeItemRef.current;
+      const tracks = activeQueueRef.current;
+      if (!engine || !targetItem || tracks.length === 0) return;
+      const nextIndex = activeIndexRef.current + 1;
+      if (nextIndex >= tracks.length) {
+        engine.stop();
+        setPlaybackState(PLAYBACK_STATE.ended);
+        return;
+      }
+      setStatus("starting");
+      setError(null);
+      await startTrackAt(engine, targetItem, tracks, nextIndex, { autoPlay: true });
+    });
+  }, [cancelSyncFollow, runExclusive, startTrackAt]);
+
+  const previous = useCallback(() => {
+    cancelSyncFollow();
+    void runExclusive(async () => {
+      const engine = engineRef.current;
+      const targetItem = activeItemRef.current;
+      const tracks = activeQueueRef.current;
+      if (!engine || !targetItem || tracks.length === 0) return;
+      if (engine.currentPositionMs > PREVIOUS_RESTART_THRESHOLD_MS || activeIndexRef.current <= 0) {
+        await engine.seekTo(0);
+        return;
+      }
+      setStatus("starting");
+      setError(null);
+      await startTrackAt(engine, targetItem, tracks, activeIndexRef.current - 1, { autoPlay: true });
+    });
+  }, [cancelSyncFollow, runExclusive, startTrackAt]);
+
+  const seekTo = useCallback(
+    (ms: number): Promise<void> => {
+      cancelSyncFollow();
+      return runExclusive(async () => {
+        const engine = engineRef.current;
+        if (!engine) return;
+        await engine.seekTo(Math.max(0, ms) / 1000);
+      });
+    },
+    [cancelSyncFollow, runExclusive],
+  );
+
+  const playAt = useCallback(
+    (index: number) => {
+      cancelSyncFollow();
+      void runExclusive(async () => {
+        const currentItem = itemRef.current;
+        if (!currentItem) return;
+        setStatus("starting");
+        setError(null);
+        const engine = await ensureEngine();
+        engine.setRepeatOne(false);
+        const tracks = await resolveTracksForItem(currentItem);
+        if (index < 0 || index >= tracks.length) return;
+        await startTrackAt(engine, currentItem, tracks, index, { autoPlay: true });
+      });
+    },
+    [cancelSyncFollow, ensureEngine, resolveTracksForItem, runExclusive, startTrackAt],
+  );
+
+  const handleTrackEnded = useCallback(() => {
+    void runExclusive(async () => {
+      const engine = engineRef.current;
+      const targetItem = activeItemRef.current;
+      const tracks = activeQueueRef.current;
+      if (!engine || !targetItem) return;
+      const nextIndex = activeIndexRef.current + 1;
+      if (nextIndex >= tracks.length) {
+        setPlaybackState(PLAYBACK_STATE.ended);
+        return;
+      }
+      await startTrackAt(engine, targetItem, tracks, nextIndex, { autoPlay: true });
+    });
+  }, [runExclusive, startTrackAt]);
+
+  useEffect(() => {
+    actionRefs.current = {
+      onEnded: handleTrackEnded,
+      onPlay: play,
+      onPause: pause,
+      onNext: next,
+      onPrevious: previous,
+      onSeek: (ms) => void seekTo(ms),
+    };
+  }, [handleTrackEnded, next, pause, play, previous, seekTo]);
 
   const syncReconcile = useCallback(
     (generation: number, revision: number): Promise<void> =>
@@ -492,31 +676,29 @@ export function useWebPlayerState(): WebPlayer {
 
         setStatus("starting");
         setError(null);
-        let inst: MusicKitInstance;
         try {
-          inst = await getOrReuseMusicKit();
+          const engine = await ensureEngine();
           if (!syncIsCurrent(generation, revision)) return;
 
-          if (!inst.isAuthorized) await inst.authorize();
-          if (!syncIsCurrent(generation, revision)) return;
-
-          setAuthorized(inst.isAuthorized);
           const source = syncSourceRef.current;
           const track = source.track;
           const hostSongId = source.songId;
           updateSyncItem(source);
-          applyRepeatMode(inst, track?.repeatOne === true);
+          engine.setRepeatOne(track?.repeatOne === true);
 
-          const setSyncQueueState = () => {
-            const items = filterUserQueueItems(inst);
-            setCachedPlaylist("listen-along", items);
-            if (itemRef.current?.id !== "listen-along") return;
-            setQueue(items);
-            setNowPlaying(inst.nowPlayingItem ?? items[0] ?? null);
-            setPlaybackState(inst.playbackState);
+          const publishSyncQueue = (tracks: PlayerTrack[], currentIdx: number) => {
+            activeQueueRef.current = tracks;
+            activeIndexRef.current = currentIdx;
+            if (tracks.length > 0) setCachedPlaylist("listen-along", tracks);
+            if (itemRef.current?.id === "listen-along") {
+              setQueue(tracks);
+            }
+            if (currentIdx >= 0 && tracks[currentIdx]) {
+              setNowPlaying(tracks[currentIdx]);
+            }
           };
 
-          const schedulePause = async () => {
+          const schedulePause = () => {
             if (syncPendingHostStopRef.current != null) {
               window.clearTimeout(syncPendingHostStopRef.current);
             }
@@ -532,7 +714,7 @@ export function useWebPlayerState(): WebPlayer {
 
             if (midSong) {
               syncPendingHostStopRef.current = null;
-              await mkSafe(() => inst.pause());
+              engine.pause();
               return;
             }
 
@@ -542,16 +724,15 @@ export function useWebPlayerState(): WebPlayer {
                 if (!syncIsCurrent(generation, revision)) return;
                 const latest = syncSourceRef.current;
                 if (latest.track?.state === "playing" && latest.songId) return;
-                const local = localSongId(inst);
+                const local = catalogItemId(engine.currentTrackId);
                 if (latest.songId && local && latest.songId !== local) return;
-                if (isPlaybackActive(inst)) await mkSafe(() => inst.pause());
+                if (isPlaybackActiveState(engine.state)) engine.pause();
               });
             }, 3_500);
           };
 
           if (!hostSongId || !track) {
-            await schedulePause();
-            setSyncQueueState();
+            schedulePause();
             setStatus("ready");
             return;
           }
@@ -561,138 +742,147 @@ export function useWebPlayerState(): WebPlayer {
           }
 
           const hostPosition = trackPositionMs(track, Date.now());
-          let local = localSongId(inst);
+          const local = catalogItemId(engine.currentTrackId);
           const joining = !syncHasFollowedRef.current;
 
-          /* 本地可能沿预排队列先切歌，不能让晚到的歌尾旧锚点把它拉回上一首。 */
+          // 本地可能沿预排队列先切歌，不能让晚到的歌尾旧锚点把它拉回上一首。
           if (local && local !== hostSongId && !track.repeatOne) {
             const staleTail = shouldKeepNaturalNext({
-              queueItems: inst.queue?.items,
+              queueItems: activeQueueRef.current,
               hostSongId,
               localSongId: local,
               hostPositionMs: hostPosition,
               hostDurationMs: track.durationMs,
             });
             if (staleTail) {
-              setSyncQueueState();
               setStatus("ready");
               return;
             }
           }
 
-          let muted = false;
-          try {
-            if (local !== hostSongId) {
-              inst.volume = 0;
-              muted = true;
-              syncReadySongIdRef.current = null;
-              loadedIdRef.current = null;
-              await changeToSong(inst, hostSongId, () => !syncIsCurrent(generation, revision));
-              if (!syncIsCurrent(generation, revision)) return;
-              local = localSongId(inst);
-            }
+          const desiredUpcoming = track.repeatOne
+            ? []
+            : normalizeSyncUpcomingSongIds(source.upcomingSongIds);
+          const desiredIds = [hostSongId, ...desiredUpcoming];
 
-            if (local !== hostSongId) return;
+          let syncTracks = activeQueueRef.current;
+          const needsQueueRebuild =
+            local !== hostSongId ||
+            !planSyncUpcomingQueue(syncTracks, hostSongId, desiredUpcoming).matches ||
+            mediaItemIndex(syncTracks, hostSongId) < 0;
 
-            const desiredUpcoming = track.repeatOne
-              ? []
-              : normalizeSyncUpcomingSongIds(source.upcomingSongIds);
-            if (!planSyncUpcomingQueue(inst.queue?.items, local, desiredUpcoming).matches) {
-              inst.volume = 0;
-              muted = true;
-            }
-            const queueChanged = await syncUpcomingQueue(
-              inst, desiredUpcoming, () => !syncIsCurrent(generation, revision),
-            );
+          if (needsQueueRebuild) {
+            syncTracks = await resolveTracksByIds(desiredIds, source);
             if (!syncIsCurrent(generation, revision)) return;
-            if (queueChanged && track.state !== "playing") {
-              // setQueue 可能把暂停曲改成 loading，须先 seek 再恢复 pause。
-              muted = true;
-              inst.volume = 0;
-            }
+          }
 
-            if (track.state !== "playing") {
-              if (isPlaybackActive(inst)) await mkSafe(() => inst.pause());
-              if (
-                needsResync(
-                  localPositionMs(inst),
-                  trackPositionMs(syncSourceRef.current.track ?? track, Date.now()),
-                  5_000,
-                  track.repeatOne ? track.durationMs : 0,
-                )
-              ) {
-                await mkSafe(() =>
-                  inst.seekToTime(
-                    trackPositionMs(syncSourceRef.current.track ?? track, Date.now()) / 1000,
-                  ),
-                );
-              }
-              if (!syncIsCurrent(generation, revision)) return;
-              syncReadySongIdRef.current = hostSongId;
-              syncHasFollowedRef.current = true;
-              syncAlignedSongIdRef.current = hostSongId;
-              syncLagMsRef.current = 0;
-              loadedIdRef.current = "listen-along";
-              setActiveItem(syncItemRef.current);
-              activeItemRef.current = syncItemRef.current;
-              setActive(true);
-              activeRef.current = true;
-              setSyncQueueState();
-              setStatus("ready");
-              return;
-            }
+          const hostIdx = Math.max(0, mediaItemIndex(syncTracks, hostSongId));
+          const hostTrack = syncTracks[hostIdx] ?? fallbackTrackForSync(hostSongId, source);
+          const syncItem = syncItemRef.current ?? syncItemForSource(source);
 
-            if (!isPlaybackActive(inst)) {
-              await playSafe(inst);
-              await waitUntilPlaying(inst, () => !syncIsCurrent(generation, revision));
-              if (!syncIsCurrent(generation, revision)) return;
-            }
-
-            const localNow = localPositionMs(inst);
-            const latestHostPosition = trackPositionMs(
-              syncSourceRef.current.track ?? track,
-              Date.now(),
-            );
+          if (local !== hostSongId) {
+            syncReadySongIdRef.current = null;
+            const wantPlay = track.state === "playing";
             const songChanged = syncAlignedSongIdRef.current !== hostSongId;
-            const mustAlign =
+            const latestHostPos = trackPositionMs(syncSourceRef.current.track ?? track, Date.now());
+            const startAtPos =
+              !wantPlay ||
               joining ||
-              (songChanged && shouldSeekAfterTrackChange(track.positionMs, 5_000)) ||
-              (!songChanged &&
-                isHostSeek(
-                  localNow,
-                  syncLagMsRef.current,
-                  latestHostPosition,
-                  5_000,
-                  track.repeatOne ? track.durationMs : 0,
-                ));
+              (songChanged && shouldSeekAfterTrackChange(track.positionMs, 5_000));
+            const startSec = startAtPos ? latestHostPos / 1000 : 0;
 
-            if (mustAlign) {
-              await mkSafe(() => inst.seekToTime(latestHostPosition / 1000));
-              syncLagMsRef.current = 0;
-            } else if (songChanged) {
-              syncLagMsRef.current = playbackLagMs(latestHostPosition, localNow);
-            }
+            publishSyncQueue(syncTracks, hostIdx);
+            setActiveItem(syncItem);
+            activeItemRef.current = syncItem;
+            setActive(true);
+            activeRef.current = true;
+
+            await engine.load(hostTrack, { autoPlay: wantPlay, startTimeSec: startSec });
             if (!syncIsCurrent(generation, revision)) return;
-            if (!isPlaybackActive(inst)) await playSafe(inst);
+
+            if (wantPlay) {
+              const afterHostPos = trackPositionMs(syncSourceRef.current.track ?? track, Date.now());
+              if (startAtPos) {
+                syncLagMsRef.current = 0;
+              } else {
+                syncLagMsRef.current = playbackLagMs(afterHostPos, engine.currentPositionMs);
+              }
+            } else {
+              syncLagMsRef.current = 0;
+            }
 
             syncReadySongIdRef.current = hostSongId;
             syncHasFollowedRef.current = true;
             syncAlignedSongIdRef.current = hostSongId;
-            loadedIdRef.current = "listen-along";
-            setActiveItem(syncItemRef.current);
-            activeItemRef.current = syncItemRef.current;
-            markActive(inst);
-            setSyncQueueState();
             setStatus("ready");
-          } finally {
-            if (localSongId(inst) === hostSongId) {
-              loadedIdRef.current = "listen-along";
-              setSyncQueueState();
-            }
-            if (muted && inst.volume === 0) inst.volume = 1;
+            return;
           }
+
+          publishSyncQueue(syncTracks, hostIdx);
+          setActiveItem(syncItem);
+          activeItemRef.current = syncItem;
+          setActive(true);
+          activeRef.current = true;
+
+          if (track.state !== "playing") {
+            if (isPlaybackActiveState(engine.state)) engine.pause();
+            const targetMs = trackPositionMs(syncSourceRef.current.track ?? track, Date.now());
+            if (
+              needsResync(
+                engine.currentPositionMs,
+                targetMs,
+                5_000,
+                track.repeatOne ? track.durationMs : 0,
+              )
+            ) {
+              await engine.seekTo(targetMs / 1000);
+            }
+            if (!syncIsCurrent(generation, revision)) return;
+            syncReadySongIdRef.current = hostSongId;
+            syncHasFollowedRef.current = true;
+            syncAlignedSongIdRef.current = hostSongId;
+            syncLagMsRef.current = 0;
+            setStatus("ready");
+            return;
+          }
+
+          if (!isPlaybackActiveState(engine.state)) {
+            await engine.play();
+            if (!syncIsCurrent(generation, revision)) return;
+          }
+
+          const localNow = engine.currentPositionMs;
+          const latestHostPosition = trackPositionMs(
+            syncSourceRef.current.track ?? track,
+            Date.now(),
+          );
+          const songChanged = syncAlignedSongIdRef.current !== hostSongId;
+          const mustAlign =
+            joining ||
+            (songChanged && shouldSeekAfterTrackChange(track.positionMs, 5_000)) ||
+            (!songChanged &&
+              isHostSeek(
+                localNow,
+                syncLagMsRef.current,
+                latestHostPosition,
+                5_000,
+                track.repeatOne ? track.durationMs : 0,
+              ));
+
+          if (mustAlign) {
+            await engine.seekTo(latestHostPosition / 1000);
+            syncLagMsRef.current = 0;
+          } else if (songChanged) {
+            syncLagMsRef.current = playbackLagMs(latestHostPosition, localNow);
+          }
+          if (!syncIsCurrent(generation, revision)) return;
+
+          syncReadySongIdRef.current = hostSongId;
+          syncHasFollowedRef.current = true;
+          syncAlignedSongIdRef.current = hostSongId;
+          setStatus("ready");
         } catch (caught) {
-          if (!syncIsCurrent(generation, revision) || isPlayInterrupted(caught)) return;
+          if (!syncIsCurrent(generation, revision)) return;
           cancelSyncFollow();
           setError(describe(caught));
           setStatus("error");
@@ -701,8 +891,8 @@ export function useWebPlayerState(): WebPlayer {
     [
       cancelSyncFollow,
       clearSyncTimers,
-      getOrReuseMusicKit,
-      markActive,
+      ensureEngine,
+      resolveTracksByIds,
       runExclusive,
       syncIsCurrent,
       updateSyncItem,
@@ -715,24 +905,25 @@ export function useWebPlayerState(): WebPlayer {
   }, [syncReconcile, syncSource, syncing]);
 
   useEffect(() => {
-    if (!syncing || !instance) return;
+    if (!syncing) return;
     const generation = syncGenerationRef.current;
     const timer = window.setInterval(() => {
+      const engine = engineRef.current;
       const revision = syncRevisionRef.current;
-      if (!syncIsCurrent(generation, revision)) return;
+      if (!engine || !syncIsCurrent(generation, revision)) return;
       const source = syncSourceRef.current;
       const track = source.track;
       const songId = source.songId;
       if (!track || !songId || track.state !== "playing") return;
       if (syncReadySongIdRef.current !== songId) return;
-      if (localSongId(instance) !== songId) return;
-      if (instance.playbackState !== PLAYBACK_STATE.playing) return;
+      if (catalogItemId(engine.currentTrackId) !== songId) return;
+      if (engine.state !== PLAYBACK_STATE.playing) return;
 
       const host = trackPositionMs(track, Date.now());
       const target = followTargetMs(host, syncLagMsRef.current);
       if (
         !needsResync(
-          localPositionMs(instance),
+          engine.currentPositionMs,
           target,
           5_000,
           track.repeatOne ? track.durationMs : 0,
@@ -749,34 +940,30 @@ export function useWebPlayerState(): WebPlayer {
           !latest.songId ||
           latest.track.state !== "playing" ||
           syncReadySongIdRef.current !== latest.songId ||
-          localSongId(instance) !== latest.songId
+          catalogItemId(engine.currentTrackId) !== latest.songId
         ) {
           return;
         }
-        await mkSafe(() =>
-          instance.seekToTime(
-            followTargetMs(trackPositionMs(latest.track!, Date.now()), syncLagMsRef.current) /
-              1000,
-          ),
+        await engine.seekTo(
+          followTargetMs(trackPositionMs(latest.track, Date.now()), syncLagMsRef.current) / 1000,
         );
       }).catch(() => {});
     }, 20_000);
 
     return () => window.clearInterval(timer);
-  }, [instance, runExclusive, syncIsCurrent, syncing]);
+  }, [runExclusive, syncIsCurrent, syncing]);
 
   const startSync = useCallback(() => {
-    if (!MUSICKIT_TOKEN_ENDPOINT) return;
+    if (!PLAYER_WRAPPER_ENDPOINT) return;
     if (syncingRef.current) {
       const current = syncItemRef.current;
       if (current) {
         setItem(current);
         itemRef.current = current;
       }
-      const inst = instanceRef.current;
-      const loaded = inst && loadedIdRef.current === "listen-along";
-      setQueue(loaded ? filterUserQueueItems(inst) : []);
-      setNowPlaying(loaded ? inst.nowPlayingItem : null);
+      const loaded = activeItemRef.current?.id === "listen-along";
+      setQueue(loaded ? activeQueueRef.current : []);
+      setNowPlaying(loaded ? (activeQueueRef.current[activeIndexRef.current] ?? null) : null);
       setOpen(true);
       openRef.current = true;
       return;
@@ -806,234 +993,22 @@ export function useWebPlayerState(): WebPlayer {
     }
   }, [cancelSyncFollow, startSync]);
 
-  const signIn = useCallback(() => {
-    void runExclusive(async () => {
-      setStatus("starting");
-      setError(null);
-      try {
-        const inst = await getOrReuseMusicKit();
-        if (!inst.isAuthorized) await inst.authorize();
-        setAuthorized(inst.isAuthorized);
-        setStatus("ready");
-        /* 授权不会把已装载的试听队列升级为整曲，必须重装队列。 */
-        const activeCur = activeItemRef.current;
-        if (inst.isAuthorized && activeRef.current && activeCur) {
-          await inst.stop().catch(() => {});
-          loadedIdRef.current = null;
-          await prepare(inst, activeCur);
-          if (loadedIdRef.current !== activeCur.id) return;
-          inst.autoplayEnabled = false;
-          await mkSafe(() => inst.play());
-          markActive(inst);
-        }
-      } catch (err) {
-        setError(describe(err));
-        setStatus("error");
-      }
-    });
-  }, [getOrReuseMusicKit, markActive, prepare, runExclusive]);
-
-  const play = useCallback(() => {
-    cancelSyncFollow();
-    void runExclusive(async () => {
-      const currentItem =
-        !openRef.current && activeItemRef.current ? activeItemRef.current : itemRef.current;
-      if (!currentItem) return;
-
-      setStatus("starting");
-      setError(null);
-      let inst: MusicKitInstance;
-      try {
-        inst = await getOrReuseMusicKit();
-      } catch (err) {
-        setError(describe(err));
-        setStatus("error");
-        return;
-      }
-
-      if (loadedIdRef.current !== currentItem.id) {
-        await inst.stop().catch(() => {});
-        await prepare(inst, currentItem);
-        if (loadedIdRef.current !== currentItem.id) return;
-      }
-
-      inst.autoplayEnabled = false;
-      if (inst.playbackState !== PLAYBACK_STATE.playing) await mkSafe(() => inst.play());
-      setStatus("ready");
-      setActiveItem(currentItem);
-      activeItemRef.current = currentItem;
-      markActive(inst);
-    });
-  }, [cancelSyncFollow, getOrReuseMusicKit, markActive, prepare, runExclusive]);
-
-  const pause = useCallback(() => {
-    cancelSyncFollow();
-    void runExclusive(async () => {
-      const inst = instanceRef.current;
-      if (!inst) return;
-      await mkSafe(() => inst.pause());
-    });
-  }, [cancelSyncFollow, runExclusive]);
-
-  const toggle = useCallback(() => {
-    const inst = instanceRef.current;
-    if (inst && activeRef.current && inst.playbackState === PLAYBACK_STATE.playing) {
-      if (openRef.current && itemRef.current?.id !== activeItemRef.current?.id) {
-        play();
-        return;
-      }
-      pause();
-      return;
-    }
-    play();
-  }, [pause, play]);
-
-  const next = useCallback(() => {
-    cancelSyncFollow();
-    void runExclusive(async () => {
-      const inst = instanceRef.current;
-      if (!inst) return;
-      await mkSafe(() => inst.skipToNextItem());
-    });
-  }, [cancelSyncFollow, runExclusive]);
-
-  const previous = useCallback(() => {
-    cancelSyncFollow();
-    void runExclusive(async () => {
-      const inst = instanceRef.current;
-      if (!inst) return;
-      await mkSafe(() => inst.skipToPreviousItem());
-    });
-  }, [cancelSyncFollow, runExclusive]);
-
-  const seekTo = useCallback(
-    (ms: number): Promise<void> => {
-      cancelSyncFollow();
-      return runExclusive(async () => {
-        const inst = instanceRef.current;
-        if (!inst) return;
-        await mkSafe(() => inst.seekToTime(ms / 1000));
-      });
-    },
-    [cancelSyncFollow, runExclusive],
-  );
-
-  const playAt = useCallback(
-    (index: number) => {
-      cancelSyncFollow();
-      void runExclusive(async () => {
-        const currentItem = itemRef.current;
-        if (!currentItem) return;
-
-        let inst: MusicKitInstance;
-        try {
-          inst = await getOrReuseMusicKit();
-        } catch (err) {
-          setError(describe(err));
-          setStatus("error");
-          return;
-        }
-
-        if (loadedIdRef.current !== currentItem.id) {
-          await inst.stop().catch(() => {});
-          await prepare(inst, currentItem);
-          if (loadedIdRef.current !== currentItem.id) return;
-        }
-
-        inst.autoplayEnabled = false;
-        await mkSafe(() => inst.pause());
-        await mkSafe(() => inst.changeToMediaAtIndex(index));
-        setActiveItem(currentItem);
-        activeItemRef.current = currentItem;
-        markActive(inst);
-      });
-    },
-    [cancelSyncFollow, getOrReuseMusicKit, markActive, prepare, runExclusive],
-  );
-
-  const logout = useCallback(() => {
-    stop();
-    const inst = instanceRef.current;
-    if (!inst) {
-      setError(null);
-      return;
-    }
-    void runExclusive(async () => {
-      try {
-        await inst.unauthorize();
-        setAuthorized(false);
-        setError(null);
-      } catch (caught) {
-        setError(describe(caught));
-        setStatus("error");
-      }
-    });
-  }, [runExclusive, stop]);
-
-  // 不在 Provider 订阅 playbackTimeDidChange，避免整棵消费树每秒重渲染。
-  useEffect(() => {
-    const inst = instance;
-    if (!inst) return;
-
-    const onPlaybackState = () => {
-      setPlaybackState(inst.playbackState);
-    };
-    const onNowPlaying = () => {
-      if (activeItemRef.current?.id === itemRef.current?.id) {
-        setNowPlaying(inst.nowPlayingItem ?? null);
-      }
-    };
-    const onQueue = () => {
-      const currentLoadedId = loadedIdRef.current;
-      if (!currentLoadedId || currentLoadedId !== itemRef.current?.id) return;
-
-      const existing = getCachedPlaylist(currentLoadedId);
-      if (currentLoadedId !== "listen-along" && existing && existing.length > 0) return;
-
-      const items = filterUserQueueItems(inst);
-      if (items.length > 0) {
-        setCachedPlaylist(currentLoadedId, items);
-        setQueue(items);
-      }
-    };
-    const onAuth = () => {
-      const isAuth = inst.isAuthorized;
-      setAuthorized(isAuth);
-      if (!isAuth) {
-        stop();
-      }
-    };
-
-    inst.addEventListener("playbackStateDidChange", onPlaybackState);
-    inst.addEventListener("nowPlayingItemDidChange", onNowPlaying);
-    inst.addEventListener("queueItemsDidChange", onQueue);
-    inst.addEventListener("authorizationStatusDidChange", onAuth);
-
-    return () => {
-      inst.removeEventListener("playbackStateDidChange", onPlaybackState);
-      inst.removeEventListener("nowPlayingItemDidChange", onNowPlaying);
-      inst.removeEventListener("queueItemsDidChange", onQueue);
-      inst.removeEventListener("authorizationStatusDidChange", onAuth);
-    };
-  }, [instance, stop]);
-
   useEffect(() => {
     return () => {
       syncingRef.current = false;
       syncGenerationRef.current += 1;
       clearSyncTimers();
-      if (instanceRef.current) {
-        void instanceRef.current.stop().catch(() => {});
-      }
+      engineRef.current?.dispose();
+      engineRef.current = null;
     };
   }, [clearSyncTimers]);
 
   const visibleNowPlaying = isItemActive ? nowPlaying : null;
+  const visibleAudioQuality = isItemActive ? audioQuality : null;
 
   return useMemo<WebPlayer>(
     () => ({
       status,
-      authorized,
       error,
       item,
       activeItem,
@@ -1041,13 +1016,12 @@ export function useWebPlayerState(): WebPlayer {
       open,
       playbackState,
       nowPlaying: visibleNowPlaying,
+      audioQuality: visibleAudioQuality,
       queue,
       active,
-      instance,
       openWith,
       openDialog,
       closeDialog,
-      signIn,
       play,
       pause,
       toggle,
@@ -1056,19 +1030,19 @@ export function useWebPlayerState(): WebPlayer {
       seekTo,
       playAt,
       stop,
-      logout,
+      subscribeTime,
+      getTimeSnapshot,
       setSyncSource,
       toggleSync,
       startSync,
       syncing,
-      syncAvailable: Boolean(MUSICKIT_TOKEN_ENDPOINT && syncSource.songId),
+      syncAvailable: Boolean(PLAYER_WRAPPER_ENDPOINT && syncSource.songId),
       syncWaiting:
         syncing &&
         (!syncSource.songId || !syncSource.track || syncSource.track.state !== "playing"),
     }),
     [
       status,
-      authorized,
       error,
       item,
       activeItem,
@@ -1076,13 +1050,12 @@ export function useWebPlayerState(): WebPlayer {
       open,
       playbackState,
       visibleNowPlaying,
+      visibleAudioQuality,
       queue,
       active,
-      instance,
       openWith,
       openDialog,
       closeDialog,
-      signIn,
       play,
       pause,
       toggle,
@@ -1091,7 +1064,8 @@ export function useWebPlayerState(): WebPlayer {
       seekTo,
       playAt,
       stop,
-      logout,
+      subscribeTime,
+      getTimeSnapshot,
       setSyncSource,
       toggleSync,
       startSync,

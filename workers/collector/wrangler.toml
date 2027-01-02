@@ -2,7 +2,7 @@ name = "collector"
 main = "src/index.ts"
 upload_source_maps = true
 compatibility_date = "2026-09-08"
-compatibility_flags = ["nodejs_compat", "nodejs_compat_populate_process_env"]
+compatibility_flags = ["nodejs_compat", "nodejs_compat_populate_process_env", "global_fetch_strictly_public"]
 workers_dev = false
 preview_urls = false
 
@@ -18,6 +18,7 @@ ALLOWED_ORIGINS = "https://lyjw131.com,https://lyjw.me,https://dev.lyjw.me"
 CLOUDFLARE_ACCOUNT_ID = "209f2c881b1c494fec50851c067b3266"
 SITE_WORKER_TAG = "f5d09e0840d64b7eb77e4a090db0a82a"
 SITE_ANALYTICS_SITES = '{"lyjw.me":"cd75b97259324a95b0a0ef6e90df3997","lyjw131.com":"e9e4cec850db4121a312b0616e77c277"}'
+HIRO_MANAGER_URL = "https://hm.amdl.dev"
 
 [[services]]
 binding = "CORE"

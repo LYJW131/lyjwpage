@@ -517,7 +517,7 @@ export default { fetch(request, env) {
   assert.equal((await post(worker, '/api/ingest/emby', { playing: null })).status, 202);
   await eventually(async () => assert.equal((await (await fetch(`${worker}/api/status/watching/now`)).json()).data.nowPlaying, null));
   console.log('PASS: Emby playback carries device, play method and media spec; junk fields are dropped');
-  for (const path of ['/api/lyrics?song=1501', '/api/motion-artwork?url=x', '/api/musickit/token']) {
+  for (const path of ['/api/lyrics?song=1501', '/api/motion-artwork?url=x', '/api/catalog?kind=album&id=1', '/api/player/status']) {
     assert.equal(await (await fetch(`${worker}${path}`)).text(), 'collector fixture', path);
   }
   console.log('PASS: dev-router sends Apple Music paths to collector, not core');

@@ -31,7 +31,7 @@ import type {
 } from "@shared/types";
 import type { ArtworkPlaceholders } from "@/lib/artwork-placeholder";
 import { liveTrack } from "@shared/home-layout";
-import { fetchCatalogSongAlbum, queueOptionsFor } from "@/lib/web-player";
+import { fetchCatalogSongAlbum, isPlayableItem } from "@/lib/web-player";
 import { cn } from "@/lib/utils";
 
 const REFRESH_MS = 10 * 60_000;
@@ -177,7 +177,7 @@ export function ListeningCard({
     [player],
   );
   const canOpenInPlayer = (item: ListeningItem) =>
-    Boolean(player && player.status !== "unavailable" && queueOptionsFor(item));
+    Boolean(player && player.status !== "unavailable" && isPlayableItem(item));
 
   const [latest, ...tail] = data?.items ?? [];
 

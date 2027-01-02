@@ -30,6 +30,7 @@
     "@clock-ui/react": "^0.1.2",
     "@lobehub/icons": "^5.23.0",
     "@number-flow/react": "^0.6.2",
+    "amcore-hiro-ts": "git+https://github.com/SyngUp/amcore-hiro-ts.git#bf23fd8a050b6c18643ebd534a90578caad69cc2",
     "clsx": "^2.1.1",
     "geist": "^1.7.2",
     "hls.js": "^1.7.3",

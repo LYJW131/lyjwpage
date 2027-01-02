@@ -1,10 +1,11 @@
 import type { DigestRpc } from "@shared/digest";
+import type { OriginEnv } from "@shared/http-origins";
 import type { MusicKitTokenEnv } from "@shared/musickit-token";
 import type { StateCoreRpc } from "@shared/state-core";
 
 import type { CronSlots } from "./cron-slots";
 
-export interface Env extends MusicKitTokenEnv {
+export interface Env extends MusicKitTokenEnv, OriginEnv {
   COLLECTOR_KV: KVNamespace;
   LAG: KVNamespace;
   CREDENTIALS: KVNamespace;
@@ -22,6 +23,9 @@ export interface Env extends MusicKitTokenEnv {
   CLOUDFLARE_ACCOUNT_ID?: string;
   SITE_WORKER_TAG?: string;
   SITE_ANALYTICS_SITES?: string;
+
+  HIRO_MANAGER_URL?: string;
+  HIRO_MANAGER_TOKEN?: string;
 
   GITHUB_TOKEN?: string;
   GITHUB_DISPATCH_TOKEN?: string;

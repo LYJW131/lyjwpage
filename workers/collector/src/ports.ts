@@ -4,6 +4,7 @@ import { appleMusicCredentialsResult } from "@shared/credentials";
 import { issueApiDeveloperToken } from "@shared/musickit-token";
 import { installStorage } from "@shared/storage";
 
+import { fetchWrapperLyrics } from "./player-proxy";
 import { currentEnv } from "./runtime";
 import { collectorStorage } from "./storage-driver";
 
@@ -13,5 +14,6 @@ export function installCollectorPorts(): void {
   installAppleMusicAuth({
     developerToken: async () => (await issueApiDeveloperToken(currentEnv())).token,
     credentials: () => appleMusicCredentialsResult(currentEnv().CREDENTIALS),
+    wrapperLyrics: (songId, storefront) => fetchWrapperLyrics(currentEnv(), songId, storefront),
   });
 }
