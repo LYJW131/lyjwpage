@@ -10,7 +10,7 @@ import type { ListeningItem, PlayingContainer, RecentTrack } from "@shared/types
 import type { EnrichmentPatch } from "@shared/track-enrichment";
 
 import { commitRecentlyPlayed, commitRecentTracks } from "./apple-music-recent";
-import { rejectBeatSaberIngestRequest } from "./beatsaber-controller";
+import { rejectBeatSaberIngestRequest } from "./beatsaber-lifecycle";
 import { watchClockLayout } from "./clock-layout-watch";
 import { cronSlot } from "./cron-heartbeat";
 import { runCronRound } from "./cron-round";

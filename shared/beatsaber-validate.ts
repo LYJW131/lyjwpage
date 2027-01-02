@@ -1,5 +1,3 @@
-// Beat Saber 实时流上行与观众控制消息的严格白名单校验与收敛。
-
 import { object } from "@shared/json";
 import {
   cleanBoundedText,

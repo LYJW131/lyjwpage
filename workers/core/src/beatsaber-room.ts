@@ -1,8 +1,7 @@
-// Beat Saber 独立 Durable Object（APAC，一源多观众，WebSocket Hibernation，不持久化原始动作帧）。
-
 import { DurableObject } from "cloudflare:workers";
 
-import { BeatSaberRoomController, BEATSABER_ROOM_ID, type SocketTag } from "./beatsaber-controller";
+import { BeatSaberRoomController } from "./beatsaber-controller";
+import { BEATSABER_ROOM_ID, type SocketTag } from "./beatsaber-lifecycle";
 import { commitBeatSaberQuest } from "./beatsaber-quest";
 import type { Env } from "./runtime";
 

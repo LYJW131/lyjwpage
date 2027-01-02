@@ -13,7 +13,7 @@ import {
   type SocketMark,
   type SocketSample,
 } from "./live-census";
-import { rejectBeatSaberWatchRequest } from "./beatsaber-controller";
+import { rejectBeatSaberWatchRequest } from "./beatsaber-lifecycle";
 import { beatSaberRoom, liveRoom } from "./live-platform";
 import { BEATSABER_LIVE_PATH } from "@shared/beatsaber-protocol";
 import { getCorsHeaders, isAllowedOrigin, isForeignOrigin, jsonResponse } from "@shared/http-origins";

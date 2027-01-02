@@ -1,5 +1,3 @@
-// Beat Saber 单房间纯状态机（零 Node / Cloudflare 依赖，由 BeatSaberRoom DO 驱动）。
-
 import {
   BINARY_KIND_POSE_CATCHUP,
   FRAME_STRIDE,

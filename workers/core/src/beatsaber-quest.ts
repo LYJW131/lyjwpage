@@ -1,5 +1,3 @@
-// Beat Saber 实时流向 StateHub 提交 Quest 游戏状态的桥接：保留应用开局时刻、使用原始 Meta 封面，不写原始动作帧。
-
 import type { PreparedQuestReport } from "@shared/ingest/quest";
 import type { QuestPlaying } from "@shared/quest";
 import { withRequestState } from "@shared/request-state";
@@ -53,7 +51,7 @@ export async function commitBeatSaberQuest(
     const result = await hub.commitIngest(command);
     await dispatchIngestEffects(result.effects);
     if (!result.ok) {
-      console.warn("[beatsaber-quest] commit failed", result.error);
+      throw new Error(result.error || "StateHub rejected quest commit");
     }
   }));
 }

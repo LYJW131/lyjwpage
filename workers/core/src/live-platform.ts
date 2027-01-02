@@ -2,7 +2,7 @@ import type { LiveEvent } from "@shared/live-events";
 import { filterStatusTags } from "@shared/status-views";
 
 import { currentContext, requestStore } from "@core/runtime";
-import { BEATSABER_ROOM_ID } from "./beatsaber-controller";
+import { BEATSABER_ROOM_ID } from "./beatsaber-lifecycle";
 import type { BeatSaberRoom } from "./beatsaber-room";
 import type { LivePushRoom } from "./origin-worker";
 import type { Env } from "./runtime";

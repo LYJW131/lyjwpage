@@ -1,5 +1,3 @@
-// Beat Saber 谱面（精简 v3）与 Chroma 舞台补丁的可视化字段白名单校验。
-
 import { object } from "@shared/json";
 import type {
   LiveChart,

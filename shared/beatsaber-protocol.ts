@@ -1,5 +1,3 @@
-// Beat Saber 实时动作遥测协议 v2（纯 WebSocket + 二进制位姿微批，无 HTTP，无 Node 依赖）。
-
 export const BEATSABER_LIVE_PATH = "/api/beatsaber/live";
 export const BEATSABER_INGEST_INTERNAL_PATH = "/quest";
 
